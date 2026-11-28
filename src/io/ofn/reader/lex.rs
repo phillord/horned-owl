@@ -197,7 +197,7 @@ pub fn full_iri(i: &str) -> PResult<'_, &str> {
         Some(n) => Err(Err::Failure(PErr::semantic(
             i,
             n + 2,
-            "not a valid absolute IRI",
+            format!("not a valid absolute IRI: {:?}", &r[..n]),
         ))),
         None => err(r, "`>`"),
     }
