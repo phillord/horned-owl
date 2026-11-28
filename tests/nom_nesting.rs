@@ -262,3 +262,49 @@ fn omn_limit_is_exact(#[values("not", "paren", "data_not", "equivalent")] kind: 
         "{kind}: {e}"
     );
 }
+
+/// The standalone class expression parser is limited too.
+#[rstest]
+fn omn_parse_class_expression_is_limited(#[values("not", "paren", "some")] kind: &str) {
+    let parse = |n: usize| {
+        let s = match kind {
+            "not" => rep("not (", ")", ":B", n),
+            "paren" => rep("(", ")", ":B", n),
+            _ => format!("{}:B", ":p some ".repeat(n)),
+        };
+        small_stack(move || {
+            let mut pm = curie::PrefixMapping::default();
+            pm.add_prefix("", "http://e.com/").unwrap();
+            let b = Build::<RcStr>::new();
+            horned_owl::io::omn::parse_class_expression(&s, &pm, &b)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+    };
+    assert!(parse(127).is_ok(), "{kind}");
+    let e = parse(DEEP).unwrap_err();
+    assert!(
+        e.contains("nested more than 128 levels deep"),
+        "{kind}: {e}"
+    );
+}
+
+/// Mixed constructs nesting alternately still hit the limit.
+#[test]
+fn ofn_mixed_nesting_is_an_error() {
+    let n = 20_000;
+    let inner = ":B";
+    let s = format!(
+        "SubClassOf(:A {})",
+        rep(
+            "ObjectSomeValuesFrom(:p ObjectUnionOf(:C ObjectComplementOf(",
+            ")))",
+            inner,
+            n
+        )
+    );
+    for how in ["stream", "memory"] {
+        let e = read_ofn(format!("{OFN_HEAD}{s})"), how).unwrap_err();
+        assert!(e.contains("nested more than"), "{how}: {e}");
+    }
+}
