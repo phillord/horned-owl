@@ -7,13 +7,25 @@
 //! uses of axioms.
 //!
 //! This module provides methods to standardize these to a singe representation.
+use std::collections::HashMap;
+
 use crate::{
     model::{AnnotatedComponent, AnonymousIndividual, Build, ComponentKind, ForIRI, Kinded},
     visitor::mutable::{VisitMut, WalkMut},
 };
 
 pub fn normalize<A: ForIRI>(o: Vec<AnnotatedComponent<A>>) -> Vec<AnnotatedComponent<A>> {
-    let mut o = reanonymize(simplify(o));
+    let mut o = simplify(o);
+    // Order by shape alone, so that the numbering below does not depend on
+    // the labels or the incoming order.
+    let b = Build::new();
+    o.sort_by_cached_key(|ac| {
+        let mut masked = vec![ac.clone()];
+        let mut walk: WalkMut<A, _> = WalkMut::new(Mask(b.anon("")));
+        walk.ontology_vec(&mut masked);
+        masked
+    });
+    let mut o = reanonymize(o);
     o.sort();
     o
 }
@@ -38,21 +50,39 @@ pub fn simplify<A: ForIRI>(o: Vec<AnnotatedComponent<A>>) -> Vec<AnnotatedCompon
         .collect()
 }
 
+struct Mask<A: ForIRI>(AnonymousIndividual<A>);
+
+impl<A: ForIRI> VisitMut<A> for Mask<A> {
+    fn visit_anonymous_individual(&mut self, ai: &mut AnonymousIndividual<A>) {
+        *ai = self.0.clone()
+    }
+}
+
+/// Numbers anonymous individuals in order of first appearance; the same
+/// individual gets the same number wherever it appears.
 struct Reanonymize<A: ForIRI> {
-    count: usize,
+    seen: HashMap<AnonymousIndividual<A>, AnonymousIndividual<A>>,
     b: Build<A>,
 }
 
 impl<A: ForIRI> Reanonymize<A> {
     fn new(b: Build<A>) -> Self {
-        Reanonymize { count: 0, b }
+        Reanonymize {
+            seen: HashMap::new(),
+            b,
+        }
     }
 }
 
 impl<A: ForIRI> VisitMut<A> for Reanonymize<A> {
     fn visit_anonymous_individual(&mut self, ai: &mut AnonymousIndividual<A>) {
-        self.count += 1;
-        *ai = self.b.anon(format!("anon_{}", self.count))
+        let next = self.seen.len() + 1;
+        let b = &self.b;
+        *ai = self
+            .seen
+            .entry(ai.clone())
+            .or_insert_with(|| b.anon(format!("anon_{}", next)))
+            .clone();
     }
 }
 
