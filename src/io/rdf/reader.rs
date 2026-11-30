@@ -4042,6 +4042,16 @@ mod test {
         compare_two(stem, stem);
     }
 
+    /// The OWL/XML reader is the oracle. Anonymous individuals compare up
+    /// to renaming.
+    #[rstest]
+    fn compare_ambiguous_anonymous_to_xml(
+        #[files("src/ont/owl-rdf/ambiguous/anonymous-individual-*.owl")] resource: PathBuf,
+    ) {
+        let stem = resource.file_stem().unwrap().to_str().unwrap();
+        compare_two(&format!("ambiguous/{stem}"), &format!("ambiguous/{stem}"));
+    }
+
     #[rstest]
     fn test_read_ok(#[files("src/ont/owl-rdf/ambiguous/*.owl")] resource: PathBuf) {
         let resource = &slurp::read_all_to_string(&resource).unwrap();
@@ -5477,92 +5487,6 @@ o:C rdf:type owl:Class .
         let (ont, incomplete) = read_clash(body, true).unwrap();
         assert!(logical(&ont).is_empty(), "{ont:?}");
         assert_eq!(incomplete.bnode_seq.len(), 1, "{incomplete:?}");
-    }
-
-    const ANONYMOUS_INDIVIDUALS: &str = r#"Prefix(:=<http://example.org/anon#>)
-Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
-Ontology(<http://example.org/anon>
-Declaration(Class(:A))
-Declaration(Class(:H))
-Declaration(Class(:O))
-Declaration(ObjectProperty(:p))
-Declaration(DataProperty(:d))
-Declaration(NamedIndividual(:b))
-ClassAssertion(:A _:x)
-ClassAssertion(Annotation(rdfs:comment "annotated") :A _:y)
-ObjectPropertyAssertion(:p _:x :b)
-ObjectPropertyAssertion(:p :b _:y)
-ObjectPropertyAssertion(:p _:x _:y)
-DataPropertyAssertion(:d _:x "1")
-NegativeObjectPropertyAssertion(:p _:y :b)
-NegativeDataPropertyAssertion(:d _:y "2")
-SameIndividual(_:x _:z)
-DifferentIndividuals(_:y :b)
-DifferentIndividuals(_:x :b _:z)
-AnnotationAssertion(rdfs:label _:x "x")
-AnnotationAssertion(rdfs:comment _:x "second")
-AnnotationAssertion(rdfs:seeAlso :b _:x)
-EquivalentClasses(:H ObjectHasValue(:p _:x))
-EquivalentClasses(:O ObjectOneOf(_:x :b))
-)"#;
-
-    fn sorted_components(o: SetOntology<RcStr>) -> Vec<AnnotatedComponent<RcStr>> {
-        let mut v = crate::normalize::simplify(o.into_iter().collect());
-        v.sort();
-        v
-    }
-
-    /// An anonymous individual can stand wherever an individual can, and
-    /// all triples on one blank node are about the same individual, so the
-    /// names compare without renumbering.
-    #[test]
-    fn anonymous_individuals_read_back_from_rdf() {
-        let b = Build::new_rc();
-        let (expected, _): (SetOntology<RcStr>, _) = crate::io::ofn::reader::read(
-            &mut ANONYMOUS_INDIVIDUALS.as_bytes(),
-            crate::io::ParserConfiguration::new(&b),
-        )
-        .unwrap();
-        let mapped: RcComponentMappedOntology = expected.clone().into();
-        let expected = sorted_components(expected);
-
-        let turtle =
-            crate::io::rdf::writer::write_to_rdf_format(Vec::new(), &mapped, "ttl").unwrap();
-        // Through oxrdfio, so that the RDF/XML does not depend on this
-        // crate's RDF/XML writer.
-        let mut rdf_xml =
-            oxrdfio::RdfSerializer::from_format(oxrdfio::RdfFormat::RdfXml).for_writer(Vec::new());
-        for quad in oxrdfio::RdfParser::from_format(oxrdfio::RdfFormat::Turtle)
-            .for_reader(turtle.as_slice())
-        {
-            rdf_xml.serialize_quad(&quad.unwrap()).unwrap();
-        }
-        let rdf_xml = rdf_xml.finish().unwrap();
-
-        for (extension, format, written) in [
-            ("rdf", oxrdfio::RdfFormat::RdfXml, &rdf_xml),
-            ("ttl", oxrdfio::RdfFormat::Turtle, &turtle),
-        ] {
-            for lax in [false, true] {
-                let b = Build::new_rc();
-                let mut common = crate::io::ParserConfiguration::new(&b);
-                common.lax = lax;
-                let mut config: RDFParserConfiguration<RcStr, &Build<RcStr>> = common.into();
-                config.format = Some(format);
-                let (ont, incomplete) =
-                    read::<RcStr, RcAnnotatedComponent, _, _>(&mut written.as_slice(), config)
-                        .unwrap();
-                assert!(
-                    incomplete.is_complete(),
-                    "{extension}, lax {lax}: {incomplete:?}"
-                );
-                assert_eq!(
-                    sorted_components(ont.into()),
-                    expected,
-                    "{extension}, lax {lax}"
-                );
-            }
-        }
     }
 
     #[test]

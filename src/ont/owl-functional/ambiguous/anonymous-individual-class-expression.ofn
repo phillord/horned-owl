@@ -1,0 +1,32 @@
+Prefix(:=<http://www.example.com/iri#>)
+Prefix(o:=<http://www.example.com/iri#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<http://www.example.com/iri>
+<http://www.example.com/viri>
+
+Declaration(Class(o:H))
+Declaration(Class(o:O))
+Declaration(ObjectProperty(o:p))
+Declaration(NamedIndividual(o:b))
+
+############################
+#   Classes
+############################
+
+# Class: <http://www.example.com/iri#H> (<http://www.example.com/iri#H>)
+
+EquivalentClasses(o:H ObjectHasValue(o:p _:x))
+
+# Class: <http://www.example.com/iri#O> (<http://www.example.com/iri#O>)
+
+EquivalentClasses(o:O ObjectOneOf(o:b _:x))
+
+
+
+)

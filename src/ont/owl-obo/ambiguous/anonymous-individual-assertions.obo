@@ -1,0 +1,5 @@
+format-version: 1.2
+data-version: http://www.example.com/viri
+ontology: http://www.example.com/iri
+owl-axioms: \n\nOntology(\n\n\n\n\nObjectPropertyAssertion(<http://www.example.com/iri#p> <http://www.example.com/iri#b> _:y)\nObjectPropertyAssertion(<http://www.example.com/iri#p> _:x <http://www.example.com/iri#b>)\nObjectPropertyAssertion(<http://www.example.com/iri#p> _:x _:y)\nNegativeObjectPropertyAssertion(<http://www.example.com/iri#p> <http://www.example.com/iri#b> _:z)\nNegativeObjectPropertyAssertion(<http://www.example.com/iri#p> _:y <http://www.example.com/iri#b>)\nDataPropertyAssertion(<http://www.example.com/iri#d> _:x \"1\")\nNegativeDataPropertyAssertion(<http://www.example.com/iri#d> _:y \"2\")\n)
+
