@@ -186,11 +186,9 @@ impl<A: ForIRI, V: VisitMut<A>> WalkMut<A, V> {
     pub fn annotated_component(&mut self, e: &mut AnnotatedComponent<A>) {
         self.0.visit_annotated_component(e);
         self.component(&mut e.component);
-        let mut v = e.ann.iter().cloned().collect();
+        let mut v = std::mem::take(&mut e.ann).into_vec();
         self.annotation_vec(&mut v);
-
-        let mut annset = v.into_iter().collect();
-        std::mem::swap(&mut annset, &mut e.ann)
+        e.ann = v.into();
     }
 
     pub fn component(&mut self, e: &mut Component<A>) {

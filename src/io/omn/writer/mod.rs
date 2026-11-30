@@ -249,10 +249,7 @@ fn note_declaration<A: ForIRI>(
 
 /// An `Annotations: <entries> ` prefix for a clause or frame subject, empty
 /// if there are no annotations.
-fn ann_prefix<A: ForIRI>(
-    ann: &std::collections::BTreeSet<Annotation<A>>,
-    pm: &PrefixMapping,
-) -> String {
+fn ann_prefix<A: ForIRI>(ann: &crate::model::AnnotationSet<A>, pm: &PrefixMapping) -> String {
     if ann.is_empty() {
         return String::new();
     }
@@ -1719,7 +1716,7 @@ mod tests {
             }),
             ann: Default::default(),
         };
-        let ann: std::collections::BTreeSet<_> = [note].into_iter().collect();
+        let ann: crate::model::AnnotationSet<_> = [note].into_iter().collect();
         let comps: Vec<Component<_>> = vec![
             DeclareObjectProperty(b.object_property("http://ex/op")).into(),
             DeclareDataProperty(b.data_property("http://ex/dp")).into(),

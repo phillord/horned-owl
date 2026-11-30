@@ -22,8 +22,8 @@ pub use horned_owl::io::obo::common::*;
 use super::lexer::Rule;
 use horned_owl::error::HornedError;
 use horned_owl::model::{
-    AnnotatedComponent, Annotation, AnnotationAssertion, AnnotationSubject, AnnotationValue,
-    AsymmetricObjectProperty, Build, ClassAssertion, ClassExpression, Component,
+    AnnotatedComponent, Annotation, AnnotationAssertion, AnnotationSet, AnnotationSubject,
+    AnnotationValue, AsymmetricObjectProperty, Build, ClassAssertion, ClassExpression, Component,
     DeclareAnnotationProperty, DeclareClass, DeclareNamedIndividual, DeclareObjectProperty,
     DisjointClasses, EquivalentClasses, ForIRI, FunctionalObjectProperty, IRI, Import, Individual,
     InverseFunctionalObjectProperty, InverseObjectProperties, Literal, NamedIndividual,
@@ -316,7 +316,7 @@ fn meta_assertion<A: ForIRI>(
                 &format!("{OIO}hasDbXref"),
                 &unescape(parts.first()?.as_str().trim()),
             );
-            let axiom_anns: BTreeSet<Annotation<A>> = parts
+            let axiom_anns: AnnotationSet<A> = parts
                 .get(1)
                 .map(|desc| lit_ann(b, RDFS_LABEL, &unquote(desc.as_str())))
                 .into_iter()

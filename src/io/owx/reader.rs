@@ -12,7 +12,6 @@ use crate::vocab::OWL;
 use crate::vocab::OWL2Datatype;
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::io::BufRead;
 
@@ -124,7 +123,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                                 return Ok(Some(StreamComponent::Component(
                                     AnnotatedComponent::new(
                                         OntologyID { iri, viri },
-                                        BTreeSet::new(),
+                                        Default::default(),
                                     ),
                                 )));
                             }
@@ -155,7 +154,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                             let iri = IRI::from_xml(&mut self.r, b"Import")?;
                             return Ok(Some(StreamComponent::Component(AnnotatedComponent::new(
                                 Import(iri),
-                                BTreeSet::new(),
+                                Default::default(),
                             ))));
                         }
                         _ => {
@@ -1137,7 +1136,7 @@ from_start! {
 from_start! {
     AnnotatedComponent, r, e,
     {
-        let mut annotation: BTreeSet<Annotation<_>> = BTreeSet::new();
+        let mut annotation: AnnotationSet<_> = Default::default();
         let axiom_kind = e.local_name();
 
         // An ontology annotation is itself the `Annotation`; its children
@@ -1449,7 +1448,7 @@ from_xml! {
 
         let mut ap:Option<AnnotationProperty<_>> = None;
         let mut av:Option<AnnotationValue<_>> = None;
-        let mut ann:BTreeSet<Annotation<_>> = BTreeSet::new();
+        let mut ann:AnnotationSet<_> = Default::default();
         with_buf(r, |r, buf| -> Result<_, HornedError> { loop {
             let e = r.reader.read_resolved_event_into(buf)?;
             match e {

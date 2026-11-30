@@ -622,7 +622,7 @@ where
 }
 
 // Written long hand rather than using `render` because the rules don't quite fit
-impl<A: ForIRI, F: RdfFormatter<A, W>, W: Write> Render<A, F, (), W> for BTreeSet<Annotation<A>> {
+impl<A: ForIRI, F: RdfFormatter<A, W>, W: Write> Render<A, F, (), W> for AnnotationSet<A> {
     fn render(&self, f: &mut F, ng: &mut NodeGenerator<A>) -> Result<(), HornedError> {
         for r in self.iter() {
             r.render(f, ng)?;
@@ -2521,7 +2521,7 @@ mod test {
         let iri = b.iri("http://www.example.com/a");
         let ac = AnnotatedComponent {
             component: DeclareClass(Class(iri)).into(),
-            ann: BTreeSet::new(),
+            ann: Default::default(),
         };
 
         let items: Vec<crate::io::Result<StreamComponent<AnnotatedComponent<RcStr>>>> = vec![
@@ -2549,7 +2549,7 @@ mod test {
     // bubo fixture for it.
     fn anonymous_annotated_ontology() -> Vec<AnnotatedComponent<RcStr>> {
         let b = Build::new_rc();
-        let comment = |text: &str, ann: BTreeSet<Annotation<RcStr>>| Annotation {
+        let comment = |text: &str, ann: AnnotationSet<RcStr>| Annotation {
             ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#comment"),
             av: Literal::Simple {
                 literal: text.to_string(),
@@ -2557,10 +2557,10 @@ mod test {
             .into(),
             ann,
         };
-        let nested = BTreeSet::from([comment("nested", BTreeSet::new())]);
+        let nested = AnnotationSet::from([comment("nested", AnnotationSet::new())]);
         vec![
             OntologyAnnotation(comment("annotated", nested)).into(),
-            OntologyAnnotation(comment("plain", BTreeSet::new())).into(),
+            OntologyAnnotation(comment("plain", AnnotationSet::new())).into(),
             Import(b.iri("http://www.example.com/import")).into(),
             DeclareClass(b.class("http://www.example.com/A")).into(),
         ]
@@ -2745,7 +2745,7 @@ mod test {
                     av: AnnotationValue::Literal(Literal::Simple {
                         literal: "v".to_string(),
                     }),
-                    ann: BTreeSet::new(),
+                    ann: Default::default(),
                 },
             });
         }
