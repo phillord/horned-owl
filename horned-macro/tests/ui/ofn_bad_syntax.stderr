@@ -1,9 +1,6 @@
-error: ofn!: invalid syntax: Parsing Error:  --> 1:44
-         |
-       1 | Ontology(<http://example.org/> Declaration(
-         |                                            ^---
-         |
-         = expected Entity or Annotation
+error: ofn!: invalid ontology: Parsing Error: syntax error at line 1, column 44 in Declaration: expected keyword, found end of input
+         Ontology(<http://example.org/> Declaration(
+                                                    ^
  --> tests/ui/ofn_bad_syntax.rs:7:46
   |
 7 |     let _onto: SetOntology<RcStr> = ofn!(&b, "Ontology(<http://example.org/> Declaration(");
