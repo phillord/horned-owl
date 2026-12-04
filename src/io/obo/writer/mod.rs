@@ -61,6 +61,8 @@ struct State<A: ForIRI> {
     id_values: BTreeMap<String, Vec<String>>,
     xref_values: BTreeMap<String, Vec<String>>,
     kinds: BTreeMap<String, Kind>,
+    annotation_properties: std::collections::BTreeSet<String>,
+    object_properties: std::collections::BTreeSet<String>,
     ids: BTreeMap<String, String>,
     /// Entities whose id, kind or xrefs changed since `ids` was last made.
     dirty: std::collections::BTreeSet<String>,
@@ -128,6 +130,8 @@ impl<A: ForIRI> State<A> {
             id_values: BTreeMap::new(),
             xref_values: BTreeMap::new(),
             kinds: BTreeMap::new(),
+            annotation_properties: Default::default(),
+            object_properties: Default::default(),
             ids: BTreeMap::new(),
             dirty: Default::default(),
             no_id: Default::default(),
@@ -181,11 +185,14 @@ impl<A: ForIRI> State<A> {
             }
             Component::DeclareClass(d) => self.set_kind(d.0.0.as_ref(), Kind::Term, true)?,
             Component::DeclareObjectProperty(d) => {
+                self.object_properties.insert(d.0.0.as_ref().to_string());
                 self.set_kind(d.0.0.as_ref(), Kind::Typedef, true)?
             }
             // An annotation property with an oboInOwl:id is a metadata-tag
             // [Typedef] (only those get a stanza); others have no id.
             Component::DeclareAnnotationProperty(d) => {
+                self.annotation_properties
+                    .insert(d.0.0.as_ref().to_string());
                 self.set_kind(d.0.0.as_ref(), Kind::Typedef, false)?
             }
             Component::DeclareNamedIndividual(d) => {
@@ -344,6 +351,18 @@ impl<A: ForIRI> State<A> {
 
             if !wrote && (!is_never_axiom_fallback(&ac.component) || is_unused_id(ac, &self.ids)) {
                 unhandled.push(ac.clone());
+            }
+        }
+        // A `[Typedef]` is an object property unless it says otherwise.
+        for (iri, id) in &idless {
+            if self.annotation_properties.contains(iri)
+                && !self.object_properties.contains(iri)
+                && let Some(s) = stanzas.get_mut(&(Kind::Typedef, id.clone()))
+            {
+                let tag = "is_metadata_tag: true";
+                if !s.clauses.iter().any(|c| c == tag) {
+                    s.clauses.push(tag.to_string());
+                }
             }
         }
         self.ids.extend(idless);
@@ -1354,6 +1373,40 @@ mod tests {
             out.contains("id: GO:0000001\nname: imported label"),
             "{out}"
         );
+    }
+
+    /// An annotation property with no oboInOwl:id reads back as one, not as
+    /// an object property.
+    #[test]
+    fn annotation_property_without_id_stays_an_annotation_property() {
+        use crate::model::*;
+        let b = Build::new_rc();
+        let iri = "http://purl.obolibrary.org/obo/IAO_0000111";
+        let mut cmo = ComponentMappedOntology::<RcStr, AnnotatedComponent<RcStr>>::default();
+        cmo.insert(DeclareAnnotationProperty(b.annotation_property(iri)));
+        cmo.insert(AnnotationAssertion {
+            subject: AnnotationSubject::IRI(b.iri(iri)),
+            ann: Annotation {
+                ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#label"),
+                av: AnnotationValue::Literal(Literal::Simple {
+                    literal: "editor preferred term".to_string(),
+                }),
+                ann: Default::default(),
+            },
+        });
+        let out = super::write(Vec::new(), &cmo, None).unwrap();
+        let back = read(std::str::from_utf8(&out).unwrap());
+        let kinds: Vec<_> = back
+            .iter()
+            .filter_map(|ac| match &ac.component {
+                Component::DeclareObjectProperty(d) if d.0.0.as_ref() == iri => Some("object"),
+                Component::DeclareAnnotationProperty(d) if d.0.0.as_ref() == iri => {
+                    Some("annotation")
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, ["annotation"], "{}", String::from_utf8_lossy(&out));
     }
 
     /// read(write(read(x))) == read(x) over every fixture in the oracle corpus.
