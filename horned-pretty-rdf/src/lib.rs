@@ -314,12 +314,11 @@ impl<A: AsRef<str>> PTriple<A> {
         self.predicate.iri.as_ref() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest"
     }
 
+    /// Is this the `rdf:rest rdf:nil` that ends a collection?
     pub fn is_collection_end(&self) -> bool {
-        if let PTerm::NamedNode(nn) = &self.object {
-            nn.iri.as_ref() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"
-        } else {
-            false
-        }
+        self.is_collection_rest()
+            && matches!(&self.object, PTerm::NamedNode(nn)
+                if nn.iri.as_ref() == "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil")
     }
 
     pub fn printable(&self) -> String {
@@ -1825,6 +1824,24 @@ r###"<?xml version="1.0" encoding="UTF-8"?>
 </rdf:RDF>"###,
             None
         ).unwrap();
+    }
+
+    #[test]
+    fn nil_object_outside_collection() {
+        nt_xml_roundtrip_prefix(
+            r###"_:b <http://example.org/stuff/1.0/hasFruit> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .
+<http://example.org/basket> <http://example.org/stuff/1.0/hasFruit> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> ."###,
+            r###"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:ex="http://example.org/stuff/1.0/">
+    <rdf:Description>
+        <ex:hasFruit rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+    </rdf:Description>
+    <rdf:Description rdf:about="http://example.org/basket">
+        <ex:hasFruit rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+    </rdf:Description>
+</rdf:RDF>"###,
+            spec_prefix(),
+        )
     }
 
     // Seq Handling
