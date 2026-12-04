@@ -82,6 +82,10 @@ pub fn as_local_path_buffer<A: ForIRI>(iri: &IRI<A>) -> Option<PathBuf> {
 /// equivalent, in the order that they will be checked during
 /// resolution.
 ///
+/// There are no candidates, and the `Vec` is empty, if `iri` is not an
+/// absolute IRI with a non-empty path starting with `/`: for example
+/// `foo`, `urn:x:y` or `http://example.org`.
+///
 /// # Examples
 /// ```
 /// # use horned_owl::model::*;
@@ -108,10 +112,18 @@ pub fn localize_iri<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
     doc_iri: IO,
 ) -> Vec<PathBuf> {
     let doc_iri = doc_iri.into();
-    let parsed_iri = Iri::parse(iri.to_string()).unwrap();
+    let Ok(parsed_iri) = Iri::parse(iri.to_string()) else {
+        return Vec::new();
+    };
     let doc_iri_path_buf = doc_iri.and_then(as_local_path_buffer);
 
-    let iri_path = parsed_iri.path().strip_prefix("/").unwrap();
+    let Some(iri_path) = parsed_iri
+        .path()
+        .strip_prefix("/")
+        .filter(|p| !p.is_empty())
+    else {
+        return Vec::new();
+    };
     let iri_path_with_underscore = iri_path.replace("/", "_");
     let option_iri_path_final = iri_path.rsplit("/").next();
     let option_iri_path_has_extension = iri_path.contains('.');
@@ -149,6 +161,10 @@ pub fn localize_iri<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
 /// return the local equivalent which is Horned-OWL favored local
 /// equivalent, which where it serializes to.
 ///
+/// # Panics
+///
+/// If [localize_iri] has no candidates for `iri`.
+///
 /// # Examples
 /// ```
 /// # use horned_owl::model::*;
@@ -167,7 +183,7 @@ pub fn localize_iri_favored<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
     localize_iri(iri, doc_iri)
         .into_iter()
         .next()
-        .expect("localize_iri should always return at least one element")
+        .expect("iri should have a local equivalent")
 }
 
 /// Return contents of an IRI as a string
@@ -418,6 +434,49 @@ mod test {
             ),
             vec!["base_dir/or_2025-12-10.rdf", "base_dir/2025-12-10.rdf"]
         );
+    }
+
+    #[test]
+    fn test_localize_no_candidates() {
+        let b = Build::new_rc();
+        let doc_iri = b.iri("file://base_dir/and.owl");
+
+        for iri in [
+            "http://example.org",
+            "http://example.org/",
+            "http://example.org?query",
+            "urn:x:y",
+            "foo",
+            "foo/bar.owl",
+            "/foo.owl",
+            "",
+            "not an iri",
+        ] {
+            for doc in [None, Some(&doc_iri)] {
+                assert_eq!(
+                    localize_iri(&b.iri(iri), doc),
+                    Vec::<PathBuf>::new(),
+                    "{iri}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_resolve_iri_unlocalizable() {
+        let b = Build::new_rc();
+        let doc_iri = b.iri("file://dev/resolve/simple/or.txt");
+
+        for iri in ["http://example.org", "urn:x:y", "foo"] {
+            let result = resolve_iri(&b.iri(iri), &doc_iri, u64::MAX, true, None);
+            assert!(matches!(result, Err(HornedError::ImportError(_))), "{iri}");
+        }
+
+        // Neither of these can reach the network.
+        for iri in ["urn:x:y", "foo"] {
+            let result = resolve_iri(&b.iri(iri), &doc_iri, u64::MAX, false, None);
+            assert!(result.is_err(), "{iri}");
+        }
     }
 
     #[test]

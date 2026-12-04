@@ -102,3 +102,24 @@ fn integration_materialize_reads_imports_by_content() -> Result<(), Box<dyn std:
 
     Ok(())
 }
+
+#[test]
+fn materialize_unlocalizable_import_is_error() -> Result<(), Box<dyn std::error::Error>> {
+    for import in ["http://example.org", "urn:x:y", "foo"] {
+        let dir = mktemp::Temp::new_dir()?;
+        let ont = dir.join("a.ofn");
+        fs::write(
+            &ont,
+            format!("Ontology(<http://example.com/a>\nImport(<{import}>)\n)\n"),
+        )?;
+
+        Command::new(cargo::cargo_bin!("horned-materialize"))
+            .arg(&ont)
+            .assert()
+            .failure()
+            .code(1)
+            .stderr(predicate::str::contains(import));
+    }
+
+    Ok(())
+}

@@ -12,7 +12,7 @@ use horned_owl::{
         indexed::ForIndex,
         set::SetOntology,
     },
-    resolve::{localize_iri_favored, path_to_file_iri, strict_resolve_iri},
+    resolve::{localize_iri, path_to_file_iri, strict_resolve_iri},
 };
 
 use std::{
@@ -313,7 +313,11 @@ fn ensure_local(
     remote_body_limit: u64,
     local_only: bool,
 ) -> Result<PathBuf, HornedError> {
-    let local_path = localize_iri_favored(iri, relative_doc_iri);
+    let Some(local_path) = localize_iri(iri, relative_doc_iri).into_iter().next() else {
+        return Err(HornedError::ImportError(format!(
+            "cannot materialize IRI {iri}: it has no local file name"
+        )));
+    };
 
     if !local_path.exists() {
         println!("Retrieving Ontology: {}", iri);
