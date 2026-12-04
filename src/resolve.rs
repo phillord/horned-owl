@@ -161,9 +161,7 @@ pub fn localize_iri<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
 /// return the local equivalent which is Horned-OWL favored local
 /// equivalent, which where it serializes to.
 ///
-/// # Panics
-///
-/// If [localize_iri] has no candidates for `iri`.
+/// Returns `None` if [localize_iri] has no candidates for `iri`.
 ///
 /// # Examples
 /// ```
@@ -174,16 +172,13 @@ pub fn localize_iri<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
 /// let doc_iri = b.iri("file://base_dir/and.owl");
 /// let iri = b.iri("http://www.example.com/or.owl");
 ///
-/// assert_eq!(localize_iri_favored(&iri, &doc_iri).to_string_lossy(), "base_dir/or.owl");
+/// assert_eq!(localize_iri_favored(&iri, &doc_iri).unwrap().to_string_lossy(), "base_dir/or.owl");
 /// ```
 pub fn localize_iri_favored<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
     iri: &IRI<A>,
     doc_iri: IO,
-) -> PathBuf {
-    localize_iri(iri, doc_iri)
-        .into_iter()
-        .next()
-        .expect("iri should have a local equivalent")
+) -> Option<PathBuf> {
+    localize_iri(iri, doc_iri).into_iter().next()
 }
 
 /// Return contents of an IRI as a string
@@ -345,6 +340,7 @@ mod test {
         let b = Build::new_rc();
         let favored = |iri, doc_iri| {
             localize_iri_favored(&b.iri(iri), doc_iri)
+                .unwrap()
                 .to_string_lossy()
                 .to_string()
         };
