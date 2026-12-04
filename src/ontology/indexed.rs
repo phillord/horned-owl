@@ -117,13 +117,9 @@ pub trait OntologyIndex<A: ForIRI, AA: ForIndex<A>> {
 /// for fast type lookup -- so this is a separate, opt-in trait rather than
 /// part of `OntologyIndex` itself.
 pub trait IterableOntologyIndex<A: ForIRI, AA: ForIndex<A>>: OntologyIndex<A, AA> {
-    type Iter<'a>: Iterator<Item = &'a AA>
+    fn iter<'a>(&'a self) -> impl Iterator<Item = &'a AA>
     where
-        Self: 'a,
-        A: 'a,
         AA: 'a;
-
-    fn iter(&self) -> Self::Iter<'_>;
 }
 
 /// A NullOntologyIndex which does nothing.

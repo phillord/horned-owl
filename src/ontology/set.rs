@@ -222,14 +222,10 @@ impl<A: ForIRI, AA: ForIndex<A>> OntologyIndex<A, AA> for SetIndex<A, AA> {
 }
 
 impl<A: ForIRI, AA: ForIndex<A>> IterableOntologyIndex<A, AA> for SetIndex<A, AA> {
-    type Iter<'a>
-        = std::collections::hash_set::Iter<'a, AA>
+    fn iter<'a>(&'a self) -> impl Iterator<Item = &'a AA>
     where
-        Self: 'a,
-        A: 'a,
-        AA: 'a;
-
-    fn iter(&self) -> Self::Iter<'_> {
+        AA: 'a,
+    {
         self.0.iter()
     }
 }

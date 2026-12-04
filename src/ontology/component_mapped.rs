@@ -13,6 +13,7 @@
 use super::indexed::ForIndex;
 use super::set::SetOntology;
 use crate::model::*;
+use std::iter::FusedIterator;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     ops::Deref,
@@ -202,8 +203,7 @@ impl<A, AA> Default for ComponentMappedIndex<A, AA> {
     }
 }
 
-/// An owning iterator over the annotated components of an `Ontology`.
-pub type ComponentMappedIntoIter<A, AA> = std::iter::Map<
+type IntoIterInner<A, AA> = std::iter::Map<
     std::iter::FlatMap<
         std::collections::btree_map::IntoValues<ComponentKind, BTreeSet<AA>>,
         std::collections::btree_set::IntoIter<AA>,
@@ -212,17 +212,44 @@ pub type ComponentMappedIntoIter<A, AA> = std::iter::Map<
     fn(AA) -> AnnotatedComponent<A>,
 >;
 
+/// An owning iterator over the annotated components of an `Ontology`.
+#[derive(Debug)]
+pub struct ComponentMappedIntoIter<A, AA>(IntoIterInner<A, AA>);
+
+impl<A, AA> Iterator for ComponentMappedIntoIter<A, AA> {
+    type Item = AnnotatedComponent<A>;
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+    fn fold<B, F: FnMut(B, Self::Item) -> B>(self, init: B, f: F) -> B {
+        self.0.fold(init, f)
+    }
+}
+
+impl<A, AA> DoubleEndedIterator for ComponentMappedIntoIter<A, AA> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back()
+    }
+}
+
+impl<A, AA> FusedIterator for ComponentMappedIntoIter<A, AA> {}
+
 impl<A: ForIRI, AA: ForIndex<A>> IntoIterator for ComponentMappedIndex<A, AA> {
     type Item = AnnotatedComponent<A>;
     type IntoIter = ComponentMappedIntoIter<A, AA>;
     fn into_iter(self) -> Self::IntoIter {
-        self.component
-            .into_values()
-            .flat_map(
-                BTreeSet::into_iter
-                    as fn(BTreeSet<AA>) -> std::collections::btree_set::IntoIter<AA>,
-            )
-            .map(AA::into_component)
+        ComponentMappedIntoIter(
+            self.component
+                .into_values()
+                .flat_map(
+                    BTreeSet::into_iter
+                        as fn(BTreeSet<AA>) -> std::collections::btree_set::IntoIter<AA>,
+                )
+                .map(AA::into_component),
+        )
     }
 }
 
@@ -276,21 +303,11 @@ impl<A: ForIRI, AA: ForIndex<A>> OntologyIndex<A, AA> for ComponentMappedIndex<A
 }
 
 impl<A: ForIRI, AA: ForIndex<A>> IterableOntologyIndex<A, AA> for ComponentMappedIndex<A, AA> {
-    type Iter<'a>
-        = std::iter::FlatMap<
-        std::collections::btree_map::Values<'a, ComponentKind, BTreeSet<AA>>,
-        std::collections::btree_set::Iter<'a, AA>,
-        fn(&'a BTreeSet<AA>) -> std::collections::btree_set::Iter<'a, AA>,
-    >
+    fn iter<'a>(&'a self) -> impl Iterator<Item = &'a AA>
     where
-        Self: 'a,
-        A: 'a,
-        AA: 'a;
-
-    fn iter(&self) -> Self::Iter<'_> {
-        self.component.values().flat_map(
-            BTreeSet::iter as fn(&BTreeSet<AA>) -> std::collections::btree_set::Iter<'_, AA>,
-        )
+        AA: 'a,
+    {
+        self.component.values().flatten()
     }
 }
 
