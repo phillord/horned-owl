@@ -159,6 +159,19 @@ pub fn write_to_rdf_formatter_with_config<
     Ok(formatter.finish()?)
 }
 
+/// The prefix of the blank node labels the writer generates for structures.
+const STRUCTURE_PREFIX: &str = "hobn";
+
+/// Is `label` a generated structure label, possibly preceded by underscores?
+/// An individual with such a label is written with one more underscore, so
+/// that it never shares a node with a structure.
+fn is_reserved_label(label: &str) -> bool {
+    label
+        .trim_start_matches('_')
+        .strip_prefix(STRUCTURE_PREFIX)
+        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// Generates Nodes for RDF output
 struct NodeGenerator<A: ForIRI> {
     i: u64,
@@ -199,7 +212,7 @@ impl<A: ForIRI> NodeGenerator<A> {
     pub fn bn(&mut self) -> PNamedOrBlankNode<A> {
         self.i += 1;
         PNamedOrBlankNode::BlankNode(PBlankNode {
-            id: format! {"bn{}", self.i}.into(),
+            id: format!("{STRUCTURE_PREFIX}{}", self.i).into(),
         })
     }
 
@@ -337,9 +350,16 @@ impl<A: ForIRI> From<&AnonymousIndividual<A>> for PBlankNode<A> {
         // syntax. Strip it here, once, so every serializer downstream sees a
         // bare label instead of some formats stripping it and others (the
         // oxrdfio-backed ones) prepending their own "_:" on top of it.
-        match ai.0.as_ref().strip_prefix("_:") {
-            Some(stripped) => PBlankNode::new(A::from_str(stripped)),
-            None => PBlankNode::new(ai.0.clone()),
+        let (label, stripped) = match ai.0.as_ref().strip_prefix("_:") {
+            Some(label) => (label, true),
+            None => (ai.0.as_ref(), false),
+        };
+        if is_reserved_label(label) {
+            PBlankNode::new(A::from_str(&format!("_{label}")))
+        } else if stripped {
+            PBlankNode::new(A::from_str(label))
+        } else {
+            PBlankNode::new(ai.0.clone())
         }
     }
 }
@@ -2681,6 +2701,81 @@ mod test {
             result.is_ok(),
             "written RDF/XML must be syntactically valid to reread, got: {:?}",
             result.err()
+        );
+    }
+
+    // The labels are the point, and the OWL API replaces them, so there is
+    // no bubo fixture.
+    #[rstest]
+    fn anonymous_individual_label_does_not_meet_structure_node(
+        #[values("bn1", "_:bn1", "hobn1", "_:hobn1")] label: &str,
+        #[values(
+            oxrdfio::RdfFormat::RdfXml,
+            oxrdfio::RdfFormat::Turtle,
+            oxrdfio::RdfFormat::NTriples
+        )]
+        format: oxrdfio::RdfFormat,
+        #[values(false, true)] streaming: bool,
+    ) {
+        let b = Build::new_rc();
+        let class = |n: &str| b.class(format!("http://example.com/{n}"));
+        let property = b.object_property("http://example.com/p");
+        let axioms: Vec<AnnotatedComponent<RcStr>> = vec![
+            DeclareClass(class("A")).into(),
+            DeclareClass(class("B")).into(),
+            DeclareClass(class("C")).into(),
+            DeclareObjectProperty(property.clone()).into(),
+            SubClassOf {
+                sub: class("A").into(),
+                sup: ClassExpression::ObjectSomeValuesFrom {
+                    ope: property.into(),
+                    bce: Box::new(class("B").into()),
+                },
+            }
+            .into(),
+            ClassAssertion {
+                ce: class("C").into(),
+                i: b.anon(label).into(),
+            }
+            .into(),
+        ];
+
+        let out = if streaming {
+            let formatter = WriterQuadSerializerAdaptor::new(
+                RdfSerializer::from_format(format).for_writer(Vec::new()),
+            );
+            let items = axioms
+                .clone()
+                .into_iter()
+                .map(|c| Ok(StreamComponent::Component(c)));
+            write_stream::<RcStr, AnnotatedComponent<RcStr>, _, _>(formatter, items).unwrap()
+        } else {
+            let ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+                axioms.iter().cloned().collect();
+            let mut buf = Vec::new();
+            write_to_rdf_format(&mut buf, &ont, format.file_extension()).unwrap();
+            buf
+        };
+
+        let build = Build::new_rc();
+        let config = crate::io::RDFParserConfiguration {
+            format: Some(format),
+            ..crate::io::ParserConfiguration::new(&build).into()
+        };
+        let (got, incomplete) = crate::io::rdf::reader::read::<RcStr, RcAnnotatedComponent, _, _>(
+            &mut &out[..],
+            config,
+        )
+        .unwrap();
+
+        assert!(incomplete.is_complete(), "{incomplete:#?}");
+        crate::normalize::normalize_and_assert_eq(
+            SetOntology::from(got).into_iter().collect(),
+            axioms
+                .into_iter()
+                .collect::<SetOntology<_>>()
+                .into_iter()
+                .collect(),
         );
     }
 
