@@ -3,8 +3,8 @@
 
 //! The interface is similar to that of the immutable visitor; however,
 //! parts of the Horned-OWL data model use set implementations which
-//! are not readily mutable in place. These are, therefore, unwound
-//! into `Vec` before passing to the `VisitMut` instance.
+//! are not readily mutable in place. Annotation sets are passed to the
+//! `VisitMut` instance whole, and rebuilt after their members are walked.
 
 use crate::model::*;
 use crate::vocab::Facet;
@@ -97,7 +97,7 @@ pub trait VisitMut<A: ForIRI> {
     fn visit_ontology_id(&mut self, _: &mut OntologyID<A>) {}
     fn visit_ontology_vec(&mut self, _: &mut Vec<AnnotatedComponent<A>>) {}
     fn visit_option_iri(&mut self, _: &mut Option<IRI<A>>) {}
-    fn visit_annotation_vec(&mut self, _: &mut Vec<Annotation<A>>) {}
+    fn visit_annotation_set(&mut self, _: &mut AnnotationSet<A>) {}
     fn visit_class_expression_vec(&mut self, _: &mut Vec<ClassExpression<A>>) {}
     fn visit_object_property_expression_vec(&mut self, _: &mut Vec<ObjectPropertyExpression<A>>) {}
     fn visit_data_property_vec(&mut self, _: &mut Vec<DataProperty<A>>) {}
@@ -186,9 +186,7 @@ impl<A: ForIRI, V: VisitMut<A>> WalkMut<A, V> {
     pub fn annotated_component(&mut self, e: &mut AnnotatedComponent<A>) {
         self.0.visit_annotated_component(e);
         self.component(&mut e.component);
-        let mut v = std::mem::take(&mut e.ann).into_vec();
-        self.annotation_vec(&mut v);
-        e.ann = v.into();
+        self.annotation_set(&mut e.ann);
     }
 
     pub fn component(&mut self, e: &mut Component<A>) {
@@ -743,11 +741,16 @@ impl<A: ForIRI, V: VisitMut<A>> WalkMut<A, V> {
     }
 
     // Collections
-    pub fn annotation_vec(&mut self, e: &mut Vec<Annotation<A>>) {
-        self.0.visit_annotation_vec(e);
-        for i in e.iter_mut() {
-            self.annotation(i);
-        }
+    pub fn annotation_set(&mut self, e: &mut AnnotationSet<A>) {
+        self.0.visit_annotation_set(e);
+        // Walking can change the sort order, so rebuild the set.
+        *e = std::mem::take(e)
+            .into_iter()
+            .map(|mut a| {
+                self.annotation(&mut a);
+                a
+            })
+            .collect();
     }
 
     pub fn class_expression_vec(&mut self, e: &mut Vec<ClassExpression<A>>) {
@@ -871,15 +874,15 @@ mod test {
 
     struct AddAnnotation<A: ForIRI>(Build<A>);
     impl<A: ForIRI> VisitMut<A> for AddAnnotation<A> {
-        fn visit_annotation_vec(&mut self, a: &mut Vec<Annotation<A>>) {
-            a.push(Annotation {
+        fn visit_annotation_set(&mut self, a: &mut AnnotationSet<A>) {
+            a.insert(Annotation {
                 ap: self.0.annotation_property("http://example.com"),
                 av: Literal::Simple {
                     literal: "hello".to_string(),
                 }
                 .into(),
                 ann: Default::default(),
-            })
+            });
         }
     }
 
