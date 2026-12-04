@@ -700,7 +700,49 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             //last_pos.set(parser.buffer_position().try_into().unwrap());
         }
 
+        Self::number_blank_nodes(&mut triples, config.build.as_ref());
+
         Ok(OntologyParser::new(triples, config))
+    }
+
+    /// Is `id` the label the RDF parser gives an unlabelled blank node, a
+    /// random 128 bit number in hex starting with a letter?
+    fn is_parser_label(id: &str) -> bool {
+        (20..=32).contains(&id.len())
+            && id.starts_with(|c| matches!(c, 'a'..='f'))
+            && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
+    /// Replace the random labels of unlabelled blank nodes with labels
+    /// numbered by `build` in order of first appearance, skipping any
+    /// that the document uses itself.
+    fn number_blank_nodes(triples: &mut [PosTriple<A>], build: &Build<A>) {
+        let used: HashSet<A> = triples
+            .iter()
+            .flat_map(|t| &t.0)
+            .filter_map(|t| match t {
+                Term::BNode(BNode(id)) if id.as_ref().starts_with("anon") => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut labels: HashMap<A, A> = HashMap::new();
+        for term in triples.iter_mut().flat_map(|t| &mut t.0) {
+            if let Term::BNode(BNode(id)) = term
+                && Self::is_parser_label(id.as_ref())
+            {
+                *id = labels
+                    .entry(id.clone())
+                    .or_insert_with(|| {
+                        loop {
+                            let label = build.next_anon_label();
+                            if !used.contains(label.as_str()) {
+                                break A::from_str(&label);
+                            }
+                        }
+                    })
+                    .clone();
+            }
+        }
     }
 
     /// Return an new OntologyParser taking all triples in RDF-XML from the given IRI.
@@ -1462,10 +1504,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     /// The anonymous individual of a blank node. It is named after the
     /// node, so all triples on one node are about the same individual.
     fn anonymous_individual(&self, id: &BNode<A>) -> AnonymousIndividual<A> {
-        self.config
-            .build
-            .as_ref()
-            .anon(format!("_:{}", id.0.as_ref()))
+        self.config.build.as_ref().anon(id.0.as_ref())
     }
 
     /// Can `t` be the class of a class assertion? Reserved vocabulary other

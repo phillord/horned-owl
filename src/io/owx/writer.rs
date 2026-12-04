@@ -508,7 +508,9 @@ render! {
     {
         // let mut prefix = BytesStart::owned_name("AnonymousIndividual");
         let mut prefix = BytesStart::new("AnonymousIndividual");
-        prefix.push_attribute(("nodeID", &self[..]));
+        // `nodeID` is an NCName, so it cannot hold the `_:` of a label
+        // made through the API.
+        prefix.push_attribute(("nodeID", self.strip_prefix("_:").unwrap_or(self)));
         w.write_event(Event::Empty(prefix))?;
         Ok(())
     }

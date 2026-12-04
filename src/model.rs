@@ -305,11 +305,19 @@ impl<A: ForIRI> Build<A> {
     /// assert_eq!("anon000002", String::from(b.anon_renumbered()));
     /// ```
     pub fn anon_renumbered(&self) -> AnonymousIndividual<A> {
+        self.anon(self.next_anon_label())
+    }
+
+    /// The next label of `anon_renumbered`, without interning it.
+    pub(crate) fn next_anon_label(&self) -> String {
         self.2.replace_with(|&mut old| old + 1);
-        self.anon(format!("anon{:06}", self.2.borrow()))
+        format!("anon{:06}", self.2.borrow())
     }
 
     /// Constructs a new `AnonymousIndividual`
+    ///
+    /// The label is the bare name, without the `_:` of the blank node
+    /// syntax, which the writers add.
     ///
     /// # Examples
     ///

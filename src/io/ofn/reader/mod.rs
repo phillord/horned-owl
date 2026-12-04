@@ -348,7 +348,7 @@ fn annotation_property<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Annot
 
 fn anonymous<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, AnonymousIndividual<A>> {
     let (r, s) = blank_node(i)?;
-    Ok((r, AnonymousIndividual(c.build.iri(s).underlying())))
+    Ok((r, c.build.anon(&s["_:".len()..])))
 }
 
 fn individual<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Individual<A>> {

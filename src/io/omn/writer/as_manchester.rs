@@ -179,10 +179,8 @@ impl<A: ForIRI> AsManchester<A> for NamedIndividual<A> {}
 
 impl<A: ForIRI> Display for Manchester<'_, AnonymousIndividual<A>, A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
-        // Generated labels (e.g. from the RDF reader) are bare, while labels
-        // read from an OWX `nodeID` that itself already carries a literal
-        // `_:` prefix (real-world non-conformant input) must not be
-        // double-prefixed.
+        // The readers give bare labels; one made through the API may carry
+        // `_:`, which must not be doubled.
         let label = self.0.0.borrow();
         if label.starts_with("_:") {
             write!(f, "{label}")

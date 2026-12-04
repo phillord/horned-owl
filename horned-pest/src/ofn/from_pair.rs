@@ -515,9 +515,8 @@ impl<A: ForIRI> FromPair<A> for AnonymousIndividual<A> {
     const RULE: Rule = Rule::AnonymousIndividual;
     fn from_pair_unchecked(pair: Pair<Rule>, ctx: &Context<'_, A>) -> Result<Self> {
         let nodeid = pair.into_inner().next().unwrap();
-        let inner = nodeid;
-        let iri = ctx.build.iri(inner.as_str());
-        Ok(AnonymousIndividual(iri.underlying()))
+        let label = nodeid.as_str();
+        Ok(ctx.build.anon(label.strip_prefix("_:").unwrap_or(label)))
     }
 }
 

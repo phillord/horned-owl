@@ -1253,7 +1253,9 @@ impl<A: ForIRI> FromStart<A> for AnonymousIndividual<A> {
     ) -> Result<AnonymousIndividual<A>, HornedError> {
         let node_id = get_attr_value_str(r, e, b"nodeID")?
             .ok_or_else(|| error_missing_attribute("nodeID Expected", r))?;
-        let ai: AnonymousIndividual<_> = r.build.as_ref().anon(node_id);
+        // The OWL API writes `nodeID="_:x"`.
+        let label = node_id.strip_prefix("_:").unwrap_or(&node_id);
+        let ai: AnonymousIndividual<_> = r.build.as_ref().anon(label);
         Ok(ai)
     }
 }

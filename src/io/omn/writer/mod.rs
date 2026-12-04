@@ -462,10 +462,8 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
     fn individual_subject_key<A: ForIRI>(i: &crate::model::Individual<A>) -> String {
         match i {
             crate::model::Individual::Named(ni) => ni.0.as_ref().to_string(),
-            // Generated labels (e.g. from the RDF reader) are bare, while
-            // labels read from an OWX `nodeID` that itself already carries a
-            // literal `_:` prefix (real-world non-conformant input) must not
-            // be double-prefixed.
+            // The readers give bare labels; one made through the API may
+            // carry `_:`, which must not be doubled.
             crate::model::Individual::Anonymous(ai) => {
                 let label = ai.0.as_ref();
                 if label.starts_with("_:") {

@@ -556,10 +556,9 @@ impl<A: ForIRI> AsFunctional<A> for AnnotationValue<A> {}
 
 impl<A: ForIRI> Display for Functional<'_, AnonymousIndividual<A>, A> {
     fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), Error> {
-        // Functional syntax requires the `_:` blank-node prefix. Generated
-        // labels (e.g. from the RDF reader) are bare, while labels parsed from
-        // functional/Manchester input already carry it, so add it only when
-        // absent to avoid double-prefixing.
+        // Functional syntax requires the `_:` blank-node prefix. The readers
+        // give bare labels, but one made through the API may carry it, so add
+        // it only when absent.
         let label = self.0.0.borrow();
         if label.starts_with("_:") {
             write!(f, "{}", label)
@@ -1278,8 +1277,7 @@ mod tests {
         let anon = build.anon("anon000007");
         assert_eq!("_:anon000007", format!("{}", anon.as_functional()));
 
-        // A label that already carries `_:` (e.g. parsed from functional/
-        // Manchester input) must not be double-prefixed.
+        // A label that already carries `_:` must not be double-prefixed.
         let anon = build.anon("_:x1");
         assert_eq!("_:x1", format!("{}", anon.as_functional()));
     }

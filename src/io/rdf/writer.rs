@@ -345,11 +345,10 @@ impl<A: ForIRI> From<&AnonymousIndividual<A>> for PTerm<A> {
 
 impl<A: ForIRI> From<&AnonymousIndividual<A>> for PBlankNode<A> {
     fn from(ai: &AnonymousIndividual<A>) -> Self {
-        // OWL/XML bakes a literal "_:" into the nodeID string itself (see
-        // `AnonymousIndividual::from_start`), rather than treating it as
-        // syntax. Strip it here, once, so every serializer downstream sees a
-        // bare label instead of some formats stripping it and others (the
-        // oxrdfio-backed ones) prepending their own "_:" on top of it.
+        // A label made through the API may carry "_:". Strip it here, once,
+        // so every serializer downstream sees a bare label instead of some
+        // formats stripping it and others (the oxrdfio-backed ones)
+        // prepending their own "_:" on top of it.
         let (label, stripped) = match ai.0.as_ref().strip_prefix("_:") {
             Some(label) => (label, true),
             None => (ai.0.as_ref(), false),
@@ -2383,8 +2382,8 @@ mod test {
         assert_round(resource);
     }
 
-    /// A blank node without a `rdf:nodeID` gets a new label each time it is
-    /// read, so anonymous individuals compare up to renaming.
+    /// The writer does not keep every label, so anonymous individuals
+    /// compare up to renaming.
     #[rstest]
     fn roundtrip_rdf_ambiguous(#[files("src/ont/owl-rdf/ambiguous/*.owl")] resource: PathBuf) {
         let resource = &slurp::read_all_to_string(&resource).unwrap();
@@ -2422,7 +2421,7 @@ mod test {
 
         // Anonymous individuals aren't required to keep their nodeID label
         // across an RDF round trip -- a blank node written without a label
-        // gets a new one when read. Compare up to renaming rather than
+        // is numbered when read. Compare up to renaming rather than
         // requiring exact label equality.
         crate::normalize::normalize_and_assert_eq(
             ont_direct.into_iter().collect(),
