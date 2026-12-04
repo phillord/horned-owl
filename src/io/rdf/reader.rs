@@ -1871,19 +1871,74 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         }
     }
 
-    /// Returns an errorif spe is an AnnotationProperty or None if it
-    /// is none.
+    /// A triple whose kinds clash is an error. In lax mode it is instead
+    /// left unparsed, and so reported in `IncompleteParse`.
+    fn kind_clash<X>(&self, error: HornedError) -> Result<Option<X>, HornedError> {
+        if self.config.lax {
+            Ok(None)
+        } else {
+            Err(error)
+        }
+    }
+
+    /// Is the filler of a some or all values restriction a data range
+    /// (`true`) or a class expression (`false`)? None if it could be
+    /// either, or is not yet known.
+    fn filler_is_data(&self, t: &Term<A>, ic: &[&DeclarationMappedIndex<A, AA>]) -> Option<bool> {
+        match t {
+            Term::BNode(id) if self.class_expression.contains_key(id) => Some(false),
+            Term::BNode(id) if self.data_range.contains_key(id) => Some(true),
+            Term::OWL(VOWL::Thing | VOWL::Nothing) => Some(false),
+            Term::Iri(iri) => {
+                let data = matches!(
+                    iri.as_ref(),
+                    "http://www.w3.org/2000/01/rdf-schema#Literal"
+                        | "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral"
+                        | "http://www.w3.org/1999/02/22-rdf-syntax-ns#XMLLiteral"
+                        | "http://www.w3.org/2002/07/owl#real"
+                        | "http://www.w3.org/2002/07/owl#rational"
+                ) || self.term_is_kind(t, NamedOWLEntityKind::Datatype, ic);
+                let class = self.iri_is_kind(iri, NamedOWLEntityKind::Class, ic);
+                (!(data && class)).then_some(data)
+            }
+            _ => None,
+        }
+    }
+
+    /// `distinguish_retrieve_property_kind` for the property of a
+    /// restriction. In lax mode an annotation property is read as a data
+    /// or object property if `is_data` says which the restriction needs.
+    fn restriction_property_kind(
+        &mut self,
+        term: &Term<A>,
+        is_data: Option<bool>,
+        ic: &[&DeclarationMappedIndex<A, AA>],
+    ) -> Option<PropertyExpression<A>> {
+        let pe = self.distinguish_retrieve_property_kind(term, ic)?;
+        Some(match (pe, is_data) {
+            (PropertyExpression::AnnotationProperty(ap), Some(true)) if self.config.lax => {
+                PropertyExpression::DataProperty(DataProperty(ap.0))
+            }
+            (PropertyExpression::AnnotationProperty(ap), Some(false)) if self.config.lax => {
+                PropertyExpression::ObjectPropertyExpression(ObjectProperty(ap.0).into())
+            }
+            (pe, _) => pe,
+        })
+    }
+
+    /// For an AnnotationProperty, which a restriction cannot use, return
+    /// the result of `kind_clash`, or None if there is no property.
     ///
     /// panics if spe is any other kind of property
     fn error_or_none_on_annotation<X>(
+        &self,
         spe: Option<PropertyExpression<A>>,
         pos: u64,
     ) -> Result<Option<X>, HornedError> {
         match spe {
-            Some(PropertyExpression::AnnotationProperty(_)) => Err(HornedError::invalid_at(
-                "Unexpected property kind in restriction",
-                pos,
-            )),
+            Some(PropertyExpression::AnnotationProperty(_)) => self.kind_clash(
+                HornedError::invalid_at("Unexpected property kind in restriction", pos),
+            ),
             None => Ok(None),
             // We should already have checked to see whether spe is an
             // Object or Data property meaning that the whole match is
@@ -1905,26 +1960,37 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     [_, Term::OWL(VOWL::OnProperty), pr],           //:
                     [_, Term::OWL(VOWL::SomeValuesFrom), ce_or_dr], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Restriction)],
-                ] => match self.distinguish_retrieve_property_kind(pr, ic) {
-                    Some(PropertyExpression::ObjectPropertyExpression(ope)) => {
-                        ok_some!(ClassExpression::ObjectSomeValuesFrom {
-                            ope,
-                            bce: self.retrieve_to_ce(ce_or_dr)?.into()
-                        })
+                ] => {
+                    match self.restriction_property_kind(pr, self.filler_is_data(ce_or_dr, ic), ic)
+                    {
+                        Some(PropertyExpression::ObjectPropertyExpression(ope)) => {
+                            ok_some!(ClassExpression::ObjectSomeValuesFrom {
+                                ope,
+                                bce: self.retrieve_to_ce(ce_or_dr)?.into()
+                            })
+                        }
+                        Some(PropertyExpression::DataProperty(dp)) => {
+                            ok_some!(ClassExpression::DataSomeValuesFrom {
+                                dp,
+                                dr: self.retrieve_to_dr(ce_or_dr)?
+                            })
+                        }
+                        any => self.error_or_none_on_annotation(any, v.position()),
                     }
-                    Some(PropertyExpression::DataProperty(dp)) => {
-                        ok_some!(ClassExpression::DataSomeValuesFrom {
-                            dp,
-                            dr: self.retrieve_to_dr(ce_or_dr)?
-                        })
-                    }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
-                },
+                }
                 [
                     [_, Term::OWL(VOWL::HasValue), val],  //:
                     [_, Term::OWL(VOWL::OnProperty), pr], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Restriction)],
-                ] => match self.distinguish_retrieve_property_kind(pr, ic) {
+                ] => match self.restriction_property_kind(
+                    pr,
+                    match val {
+                        Term::Literal(_) => Some(true),
+                        Term::Iri(_) => Some(false),
+                        _ => None,
+                    },
+                    ic,
+                ) {
                     Some(PropertyExpression::ObjectPropertyExpression(ope)) => {
                         ok_some!(ClassExpression::ObjectHasValue {
                             ope,
@@ -1937,27 +2003,30 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                             l: self.convert_to_literal(val)?
                         })
                     }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
+                    any => self.error_or_none_on_annotation(any, v.position()),
                 },
                 [
                     [_, Term::OWL(VOWL::AllValuesFrom), ce_or_dr], //:
                     [_, Term::OWL(VOWL::OnProperty), pr],          //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Restriction)],
-                ] => match self.distinguish_retrieve_property_kind(pr, ic) {
-                    Some(PropertyExpression::ObjectPropertyExpression(ope)) => {
-                        ok_some!(ClassExpression::ObjectAllValuesFrom {
-                            ope,
-                            bce: self.retrieve_to_ce(ce_or_dr)?.into()
-                        })
+                ] => {
+                    match self.restriction_property_kind(pr, self.filler_is_data(ce_or_dr, ic), ic)
+                    {
+                        Some(PropertyExpression::ObjectPropertyExpression(ope)) => {
+                            ok_some!(ClassExpression::ObjectAllValuesFrom {
+                                ope,
+                                bce: self.retrieve_to_ce(ce_or_dr)?.into()
+                            })
+                        }
+                        Some(PropertyExpression::DataProperty(dp)) => {
+                            ok_some!(ClassExpression::DataAllValuesFrom {
+                                dp,
+                                dr: self.retrieve_to_dr(ce_or_dr)?
+                            })
+                        }
+                        any => self.error_or_none_on_annotation(any, v.position()),
                     }
-                    Some(PropertyExpression::DataProperty(dp)) => {
-                        ok_some!(ClassExpression::DataAllValuesFrom {
-                            dp,
-                            dr: self.retrieve_to_dr(ce_or_dr)?
-                        })
-                    }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
-                },
+                }
                 [
                     [_, Term::OWL(VOWL::OneOf), Term::BNode(bnodeid)], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Class)],
@@ -2060,7 +2129,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                                 .into(),
                         })
                     }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
+                    any => self.error_or_none_on_annotation(any, v.position()),
                 },
                 [
                     [_, Term::OWL(VOWL::OnClass), tce],                  //:
@@ -2101,7 +2170,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                                 .into(),
                         })
                     }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
+                    any => self.error_or_none_on_annotation(any, v.position()),
                 },
                 [
                     [_, Term::OWL(VOWL::MinQualifiedCardinality), literal], //:
@@ -2142,7 +2211,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                                 .into(),
                         })
                     }
-                    any => Self::error_or_none_on_annotation(any, v.position()),
+                    any => self.error_or_none_on_annotation(any, v.position()),
                 },
                 [
                     [_, Term::OWL(VOWL::MaxQualifiedCardinality), literal], //:
@@ -2499,15 +2568,16 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     ok_some! {
                         {
                             let vpe: Option<Vec<PropertyExpression<_>>> = self.bnode_seq
-                                .remove(bnodeid)?
-                                .into_iter()
-                                .map(|pr| self.distinguish_retrieve_property_kind(&pr, ic))
+                                .get(bnodeid)?
+                                .clone()
+                                .iter()
+                                .map(|pr| self.distinguish_retrieve_property_kind(pr, ic))
                                 .collect();
+                            let vpe = vpe?;
+                            let ce = self.retrieve_to_ce(class)?;
+                            self.bnode_seq.remove(bnodeid);
 
-                            HasKey{
-                                ce:self.retrieve_to_ce(class)?,
-                                vpe: vpe?
-                            }.into()
+                            HasKey { ce, vpe }.into()
                         }
                     }
                 }
@@ -2545,7 +2615,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                            Some(PropertyExpression::DataProperty(dp)) => {
                                Ok(Some(FunctionalDataProperty(dp).into()))
                            },
-                           any => Self::error_or_none_on_annotation(any, t.position())
+                           any => self.error_or_none_on_annotation(any, t.position())
                        }
                 [
                     pr,
@@ -2714,14 +2784,14 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                         Ok(Some((
                             PropertyExpression::AnnotationProperty(r),
                             PropertyExpression::AnnotationProperty(s),
-                        ))) => Err(HornedError::invalid(format!(
+                        ))) => self.kind_clash(HornedError::invalid(format!(
                             "Annotation properties cannot be disjoint: {:?}, {:?}",
                             r, s
                         ))),
-                        Ok(None) => Err(HornedError::invalid(
+                        Ok(None) => self.kind_clash(HornedError::invalid(
                             "Cannot distinguish the types of {r} and {s}",
                         )),
-                        Err(err) => Err(err),
+                        Err(err) => self.kind_clash(err),
                         _ => unreachable!("Unexpected error in disjoint property matching"),
                     }
                 }
@@ -2738,14 +2808,14 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                         Ok(Some((
                             PropertyExpression::AnnotationProperty(r),
                             PropertyExpression::AnnotationProperty(s),
-                        ))) => Err(HornedError::invalid(format!(
+                        ))) => self.kind_clash(HornedError::invalid(format!(
                             "Annotation properties cannot be equivalent: {:?}, {:?}",
                             r, s
                         ))),
-                        Ok(None) => Err(HornedError::invalid(
+                        Ok(None) => self.kind_clash(HornedError::invalid(
                             "Cannot distinguish the types of {r} and {s}",
                         )),
-                        Err(err) => Err(err),
+                        Err(err) => self.kind_clash(err),
                         _ => unreachable!("Unexpected error in equivalent property matching"),
                     }
                 }
@@ -3318,8 +3388,19 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         // Regroup so that they print out nicer
         let simple = Self::group_triples(std::mem::take(&mut self.simple), &mut self.bnode);
 
-        let bnode: Vec<_> = self.bnode.into_values().collect();
-        let bnode_seq: Vec<_> = self.bnode_seq.into_values().collect();
+        // An expression retrieved for an axiom that was then not built is
+        // still referred to by the leftover triples, so is not used.
+        let leftover = simple
+            .iter()
+            .map(|t| t.triple())
+            .chain(self.bnode.values().flat_map(|v| v.iter()))
+            .flat_map(|t| [&t[0], &t[2]])
+            .chain(self.bnode_seq.values().flatten());
+        for term in leftover {
+            if let Term::BNode(id) = term {
+                self.used_bnode.remove(id);
+            }
+        }
 
         // Entries in `used_bnode` were retrieved (possibly more than
         // once, e.g. a restriction shared by two rdf:List members -- see
@@ -3343,6 +3424,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             .filter(|(k, _)| !self.used_bnode.contains(k))
             .map(|(_, v)| v)
             .collect();
+
+        let bnode: Vec<_> = self.bnode.into_values().collect();
+        let bnode_seq: Vec<_> = self.bnode_seq.into_values().collect();
 
         (
             self.o,
@@ -4671,5 +4755,140 @@ o:C rdf:type owl:Class .
 "#;
         let (_, incomplete) = read_ttl_incomplete(ttl, lax).unwrap();
         assert!(!incomplete.is_complete());
+    }
+
+    // Hand-written from here: the OWL API cannot write these kind clashes.
+    const KIND_CLASH_HEAD: &str = r#"@prefix : <http://example.org/k#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<http://example.org/k> a owl:Ontology .
+:C a owl:Class .
+:D a owl:Class .
+:p a owl:AnnotationProperty .
+:q a owl:AnnotationProperty .
+:op a owl:ObjectProperty .
+"#;
+
+    fn read_clash(
+        body: &str,
+        lax: bool,
+    ) -> Result<(SetOntology<RcStr>, IncompleteParse<RcStr>), ()> {
+        let mut common: crate::io::ParserConfiguration<RcStr, Build<RcStr>> =
+            crate::io::ParserConfiguration::new(Build::new_rc());
+        common.lax = lax;
+        let config = RDFParserConfiguration {
+            common,
+            format: Some(oxrdfio::RdfFormat::Turtle),
+        };
+        let ttl = format!("{KIND_CLASH_HEAD}{body}");
+        read::<RcStr, RcAnnotatedComponent, _, _>(&mut ttl.as_bytes(), config)
+            .map(|(ont, incomplete)| (ont.into(), incomplete))
+            .map_err(|_| ())
+    }
+
+    fn logical(ont: &SetOntology<RcStr>) -> Vec<&Component<RcStr>> {
+        ont.iter()
+            .map(|ac| &ac.component)
+            .filter(|c| {
+                !matches!(
+                    c.kind(),
+                    ComponentKind::OntologyID
+                        | ComponentKind::DocIRI
+                        | ComponentKind::DeclareClass
+                        | ComponentKind::DeclareAnnotationProperty
+                        | ComponentKind::DeclareObjectProperty
+                )
+            })
+            .collect()
+    }
+
+    #[rstest]
+    fn kind_clash_triple_is_unparsed_when_lax(
+        #[values(
+            ":p a owl:FunctionalProperty .",
+            ":p owl:equivalentProperty :q .",
+            ":p owl:equivalentProperty :op .",
+            ":p owl:equivalentProperty :undeclared .",
+            ":u owl:equivalentProperty :v .",
+            ":u owl:equivalentProperty rdfs:label .",
+            ":C owl:equivalentProperty :op .",
+            ":p owl:propertyDisjointWith :q .",
+            ":u owl:propertyDisjointWith :v ."
+        )]
+        body: &str,
+    ) {
+        assert!(read_clash(body, false).is_err());
+        let (ont, incomplete) = read_clash(body, true).unwrap();
+        assert!(logical(&ont).is_empty(), "{ont:?}");
+        assert_eq!(incomplete.simple.len(), 1, "{incomplete:?}");
+    }
+
+    // As the OWL API reads these.
+    #[rstest]
+    fn restriction_on_annotation_property_is_read_by_filler_when_lax(
+        #[values(
+            ("owl:someValuesFrom :D", false),
+            ("owl:someValuesFrom :undeclared", false),
+            ("owl:someValuesFrom owl:Thing", false),
+            ("owl:allValuesFrom [ a owl:Class ; owl:unionOf (:C :D) ]", false),
+            ("owl:hasValue :i", false),
+            ("owl:someValuesFrom xsd:string", true),
+            ("owl:allValuesFrom rdfs:Literal", true),
+            ("owl:someValuesFrom owl:real", true),
+            ("owl:hasValue \"x\"", true)
+        )]
+        case: (&str, bool),
+    ) {
+        let (filler, is_data) = case;
+        let body =
+            format!(":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; {filler} ] .");
+        assert!(read_clash(&body, false).is_err());
+        let (ont, incomplete) = read_clash(&body, true).unwrap();
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let found = logical(&ont);
+        let [Component::SubClassOf(SubClassOf { sup, .. })] = found.as_slice() else {
+            panic!("{ont:?}")
+        };
+        let data = matches!(
+            sup,
+            ClassExpression::DataSomeValuesFrom { .. }
+                | ClassExpression::DataAllValuesFrom { .. }
+                | ClassExpression::DataHasValue { .. }
+        );
+        assert_eq!(data, is_data, "{sup:?}");
+    }
+
+    #[rstest]
+    fn ambiguous_restriction_on_annotation_property_is_unparsed_when_lax(
+        #[values(
+            "owl:cardinality \"1\"^^xsd:nonNegativeInteger",
+            "owl:minCardinality \"1\"^^xsd:nonNegativeInteger",
+            "owl:maxCardinality \"1\"^^xsd:nonNegativeInteger"
+        )]
+        filler: &str,
+    ) {
+        // The left hand side is built, but the axiom is not, so it must
+        // still be reported.
+        let body = format!(
+            "[ a owl:Class ; owl:unionOf (:C :D) ] rdfs:subClassOf
+               [ a owl:Restriction ; owl:onProperty :p ; {filler} ] ."
+        );
+        let (ont, incomplete) = read_clash(&body, true).unwrap();
+        assert!(logical(&ont).is_empty(), "{ont:?}");
+        assert_eq!(incomplete.class_expression.len(), 1, "{incomplete:?}");
+        // The restriction, and the axiom on the union.
+        assert_eq!(incomplete.bnode.len(), 1, "{incomplete:?}");
+        assert_eq!(incomplete.simple.len(), 1, "{incomplete:?}");
+    }
+
+    #[test]
+    fn has_key_on_unparsed_restriction_keeps_its_list() {
+        let body = "[ a owl:Restriction ; owl:onProperty :p ;
+                      owl:cardinality \"1\"^^xsd:nonNegativeInteger ]
+                    owl:hasKey ( :op ) .";
+        let (ont, incomplete) = read_clash(body, true).unwrap();
+        assert!(logical(&ont).is_empty(), "{ont:?}");
+        assert_eq!(incomplete.bnode_seq.len(), 1, "{incomplete:?}");
     }
 }
