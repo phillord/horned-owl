@@ -547,6 +547,13 @@ enum OneOrMany<T> {
 }
 
 impl<T> OneOrMany<T> {
+    fn into_vec(self) -> Vec<T> {
+        match self {
+            OneOrMany::One(t) => vec![t],
+            OneOrMany::Many(v) => v,
+        }
+    }
+
     /// Add `t`, returning its position.
     fn push(&mut self, t: T) -> usize {
         match self {
@@ -1100,6 +1107,27 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 all
             ))),
         }
+    }
+
+    /// The annotations of an axiom whose main node is a blank node, given
+    /// the triples of that node other than the structural ones.
+    fn node_annotations(
+        &mut self,
+        ann_triples: &[[Term<A>; 3]],
+    ) -> Result<BTreeSet<Annotation<A>>, HornedError> {
+        let mut ann = BTreeSet::new();
+        for t in ann_triples {
+            let mut annotation = self.annotation(t)?;
+            annotation.ann = self
+                .take_annotations(t)
+                .into_vec()
+                .into_iter()
+                .flatten()
+                .collect();
+            ann.insert(annotation);
+        }
+
+        Ok(ann)
     }
 
     fn merge<IAA: Into<AnnotatedComponent<A>>>(&mut self, cmp: IAA) {
@@ -2774,7 +2802,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
 
             match axiom? {
                 Some(axiom) => {
-                    let ann = self.parse_annotations(&ann_triples)?;
+                    let ann = self.node_annotations(&ann_triples)?;
                     self.merge(AnnotatedComponent {
                         component: axiom,
                         ann,

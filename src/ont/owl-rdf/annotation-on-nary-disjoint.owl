@@ -1,0 +1,206 @@
+<?xml version="1.0"?>
+<rdf:RDF xmlns="http://www.example.com/iri#"
+     xml:base="http://www.example.com/iri"
+     xmlns:o="http://www.example.com/iri#"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:xml="http://www.w3.org/XML/1998/namespace"
+     xmlns:xsd="http://www.w3.org/2001/XMLSchema#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="http://www.example.com/iri">
+        <owl:versionIRI rdf:resource="http://www.example.com/viri"/>
+    </owl:Ontology>
+    
+
+
+    <!-- 
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // Object Properties
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+
+    
+
+
+    <!-- http://www.example.com/iri#r -->
+
+
+    <owl:ObjectProperty rdf:about="http://www.example.com/iri#r"/>
+    
+
+
+    <!-- http://www.example.com/iri#s -->
+
+
+    <owl:ObjectProperty rdf:about="http://www.example.com/iri#s"/>
+    
+
+
+    <!-- http://www.example.com/iri#t -->
+
+
+    <owl:ObjectProperty rdf:about="http://www.example.com/iri#t"/>
+    
+
+
+    <!-- 
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // Data properties
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+
+    
+
+
+    <!-- http://www.example.com/iri#d -->
+
+
+    <owl:DatatypeProperty rdf:about="http://www.example.com/iri#d"/>
+    
+
+
+    <!-- http://www.example.com/iri#e -->
+
+
+    <owl:DatatypeProperty rdf:about="http://www.example.com/iri#e"/>
+    
+
+
+    <!-- http://www.example.com/iri#f -->
+
+
+    <owl:DatatypeProperty rdf:about="http://www.example.com/iri#f"/>
+    
+
+
+    <!-- 
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // Classes
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+
+    
+
+
+    <!-- http://www.example.com/iri#A -->
+
+
+    <owl:Class rdf:about="http://www.example.com/iri#A"/>
+    
+
+
+    <!-- http://www.example.com/iri#B -->
+
+
+    <owl:Class rdf:about="http://www.example.com/iri#B"/>
+    
+
+
+    <!-- http://www.example.com/iri#C -->
+
+
+    <owl:Class rdf:about="http://www.example.com/iri#C"/>
+    
+
+
+    <!-- 
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // Individuals
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+
+    
+
+
+    <!-- http://www.example.com/iri#I -->
+
+
+    <owl:NamedIndividual rdf:about="http://www.example.com/iri#I"/>
+    
+
+
+    <!-- http://www.example.com/iri#J -->
+
+
+    <owl:NamedIndividual rdf:about="http://www.example.com/iri#J"/>
+    
+
+
+    <!-- http://www.example.com/iri#K -->
+
+
+    <owl:NamedIndividual rdf:about="http://www.example.com/iri#K"/>
+    
+
+
+    <!-- 
+    ///////////////////////////////////////////////////////////////////////////////////////
+    //
+    // General axioms
+    //
+    ///////////////////////////////////////////////////////////////////////////////////////
+     -->
+
+
+    <owl:Annotation>
+        <owl:annotatedSource rdf:nodeID="genid1"/>
+        <owl:annotatedProperty rdf:resource="http://www.w3.org/2000/01/rdf-schema#comment"/>
+        <owl:annotatedTarget>classes</owl:annotatedTarget>
+        <rdfs:comment>nested on classes</rdfs:comment>
+    </owl:Annotation>
+    <rdf:Description rdf:nodeID="genid1">
+        <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#AllDisjointClasses"/>
+        <owl:members rdf:parseType="Collection">
+            <rdf:Description rdf:about="http://www.example.com/iri#A"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#B"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#C"/>
+        </owl:members>
+        <rdfs:comment>classes</rdfs:comment>
+        <rdfs:label>A second annotation</rdfs:label>
+    </rdf:Description>
+    <rdf:Description>
+        <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#AllDifferent"/>
+        <owl:distinctMembers rdf:parseType="Collection">
+            <rdf:Description rdf:about="http://www.example.com/iri#I"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#J"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#K"/>
+        </owl:distinctMembers>
+        <rdfs:comment>individuals</rdfs:comment>
+    </rdf:Description>
+    <rdf:Description>
+        <rdfs:comment>object properties</rdfs:comment>
+        <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#AllDisjointProperties"/>
+        <owl:members rdf:parseType="Collection">
+            <rdf:Description rdf:about="http://www.example.com/iri#r"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#s"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#t"/>
+        </owl:members>
+    </rdf:Description>
+    <rdf:Description>
+        <rdfs:comment>data properties</rdfs:comment>
+        <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#AllDisjointProperties"/>
+        <owl:members rdf:parseType="Collection">
+            <rdf:Description rdf:about="http://www.example.com/iri#d"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#e"/>
+            <rdf:Description rdf:about="http://www.example.com/iri#f"/>
+        </owl:members>
+    </rdf:Description>
+</rdf:RDF>
+
+
+
+<!-- Generated by the OWL API (version 5.5.1) https://github.com/owlcs/owlapi/ -->
+
+

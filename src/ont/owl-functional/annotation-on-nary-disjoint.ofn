@@ -1,0 +1,75 @@
+Prefix(:=<http://www.example.com/iri#>)
+Prefix(o:=<http://www.example.com/iri#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<http://www.example.com/iri>
+<http://www.example.com/viri>
+
+Declaration(Class(o:A))
+Declaration(Class(o:B))
+Declaration(Class(o:C))
+Declaration(ObjectProperty(o:r))
+Declaration(ObjectProperty(o:s))
+Declaration(ObjectProperty(o:t))
+Declaration(DataProperty(o:d))
+Declaration(DataProperty(o:e))
+Declaration(DataProperty(o:f))
+Declaration(NamedIndividual(o:I))
+Declaration(NamedIndividual(o:J))
+Declaration(NamedIndividual(o:K))
+
+############################
+#   Object Properties
+############################
+
+# Object Property: <http://www.example.com/iri#r> (<http://www.example.com/iri#r>)
+
+DisjointObjectProperties(Annotation(rdfs:comment "object properties") o:r o:s o:t)
+
+
+############################
+#   Data Properties
+############################
+
+# Data Property: <http://www.example.com/iri#d> (<http://www.example.com/iri#d>)
+
+DisjointDataProperties(Annotation(rdfs:comment "data properties") o:d o:e o:f)
+
+
+
+############################
+#   Classes
+############################
+
+# Class: <http://www.example.com/iri#A> (<http://www.example.com/iri#A>)
+
+
+# Class: <http://www.example.com/iri#B> (<http://www.example.com/iri#B>)
+
+
+# Class: <http://www.example.com/iri#C> (<http://www.example.com/iri#C>)
+
+
+
+############################
+#   Named Individuals
+############################
+
+# Individual: <http://www.example.com/iri#I> (<http://www.example.com/iri#I>)
+
+
+# Individual: <http://www.example.com/iri#J> (<http://www.example.com/iri#J>)
+
+
+# Individual: <http://www.example.com/iri#K> (<http://www.example.com/iri#K>)
+
+
+
+DisjointClasses(Annotation(Annotation(rdfs:comment "nested on classes") rdfs:comment "classes") Annotation(rdfs:label "A second annotation") o:A o:B o:C)
+DifferentIndividuals(Annotation(rdfs:comment "individuals") o:I o:J o:K)
+)

@@ -395,9 +395,13 @@ trait Render<A: ForIRI, F: RdfFormatter<A, W>, R, W: Write> {
 }
 
 enum Annotatable<A: ForIRI> {
+    /// A single triple, annotated by reifying it
     Main(PTriple<A>),
+    /// Several triples, each annotated by reifying it
     Multiple(Vec<PTriple<A>>),
-    //Blank(PBlankNode<A>)
+    /// The main node of an axiom which is itself a blank node, so that
+    /// annotations are its own triples
+    Node(PNamedOrBlankNode<A>),
 }
 
 impl<A: ForIRI> From<PTriple<A>> for Annotatable<A> {
@@ -785,6 +789,10 @@ impl<A: ForIRI, F: RdfFormatter<A, W>, W: Write> Render<A, F, (), W> for Annotat
                         r(t)?;
                     }
                 }
+                Annotatable::Node(node) => {
+                    ng.keep_this_bn(node);
+                    self.ann.render(f, ng)?;
+                }
             }
         }
         Ok(())
@@ -1066,8 +1074,8 @@ render! {
     }
 }
 
-render_to_vec! {
-    DisjointObjectProperties, self, f, ng,
+render! {
+    DisjointObjectProperties, self, f, ng, Annotatable,
     {
         //& self.0 Vec<ObjectPropertyExpression>
         members(f, ng,
@@ -1078,8 +1086,8 @@ render_to_vec! {
     }
 }
 
-render_to_vec! {
-    DisjointDataProperties, self, f, ng,
+render! {
+    DisjointDataProperties, self, f, ng, Annotatable,
     {
         //&self.0 Vec<DataProperty>
         members(f, ng,
@@ -1122,8 +1130,8 @@ render! {
     }
 }
 
-render_to_vec! {
-    NegativeObjectPropertyAssertion, self, f, ng,
+render! {
+    NegativeObjectPropertyAssertion, self, f, ng, Annotatable,
     {
         // NegativeObjectPropertyAssertion( OPE a1 a2 )
         //_:x rdf:type owl:NegativePropertyAssertion .
@@ -1135,19 +1143,18 @@ render_to_vec! {
         let node_ope:PTerm<_> = self.ope.render(f, ng)?.into();
         let node_a:PTerm<_> = self.from.render(f, ng)?.into();
 
-        Ok(
-            triples_to_vec!(
-                f,
-                bn.clone(), ng.nn(RDF::Type), ng.nn(OWL::NegativePropertyAssertion),
-                bn.clone(), ng.nn(OWL::SourceIndividual), node_a,
-                bn.clone(), ng.nn(OWL::AssertionProperty), node_ope,
-                bn, ng.nn(OWL::TargetIndividual), node_lt
-            )
-        )
+        triples!(
+            f,
+            bn.clone(), ng.nn(RDF::Type), ng.nn(OWL::NegativePropertyAssertion),
+            bn.clone(), ng.nn(OWL::SourceIndividual), node_a,
+            bn.clone(), ng.nn(OWL::AssertionProperty), node_ope,
+            bn.clone(), ng.nn(OWL::TargetIndividual), node_lt
+        );
+        Ok(Annotatable::Node(bn))
     }
 }
-render_to_vec! {
-    NegativeDataPropertyAssertion, self, f, ng,
+render! {
+    NegativeDataPropertyAssertion, self, f, ng, Annotatable,
     {
         // NegativeDataPropertyAssertion( DPE a1 a2 )
         //_:x rdf:type owl:NegativePropertyAssertion .
@@ -1159,15 +1166,14 @@ render_to_vec! {
         let node_dp:PTerm<_> = ng.escaped(&self.dp.0).into();
         let node_a:PTerm<_> = self.from.render(f, ng)?.into();
 
-        Ok(
-            triples_to_vec!(
-                f,
-                bn.clone(), ng.nn(RDF::Type), ng.nn(OWL::NegativePropertyAssertion),
-                bn.clone(), ng.nn(OWL::SourceIndividual), node_a,
-                bn.clone(), ng.nn(OWL::AssertionProperty), node_dp,
-                bn, ng.nn(OWL::TargetValue), node_lt
-            )
-        )
+        triples!(
+            f,
+            bn.clone(), ng.nn(RDF::Type), ng.nn(OWL::NegativePropertyAssertion),
+            bn.clone(), ng.nn(OWL::SourceIndividual), node_a,
+            bn.clone(), ng.nn(OWL::AssertionProperty), node_dp,
+            bn.clone(), ng.nn(OWL::TargetValue), node_lt
+        );
+        Ok(Annotatable::Node(bn))
     }
 }
 
@@ -1182,42 +1188,43 @@ fn members<
     ty_two: OWL,
     ty_n: OWL,
     members: &[R],
-) -> Result<Vec<PTriple<A>>, HornedError> {
+) -> Result<Annotatable<A>, HornedError> {
     // DifferentIndividuals( a1 a2 ) T(a1) owl:differentFrom T(a2) .
     // DifferentIndividuals( a1 ... an ), n > 2 _:x rdf:type owl:AllDifferent .
     // _:x owl:members T(SEQ a1 ... an) .
     match members.len() {
-        0 => Ok(vec![]),
+        0 => Ok(vec![].into()),
         // A single-member DifferentIndividuals/DisjointObjectProperties/
         // DisjointDataProperties is invalid per the OWL 2 spec's minimum
         // arity of 2, but OWL-API itself has been observed writing exactly
         // this into real-world ontologies (#214). Strict mode drops it;
         // lax mode (the default) preserves it faithfully, as before.
-        1 if !ng.lax => Ok(vec![]),
+        1 if !ng.lax => Ok(vec![].into()),
         2 => {
             let a: PNamedOrBlankNode<_> = members[0].render(f, ng)?;
             let b: PTerm<_> = members[1].render(f, ng)?.into();
-            Ok(triples_to_vec!(f, a, ng.nn(ty_two), b))
+            Ok(triples_to_vec!(f, a, ng.nn(ty_two), b).into())
         }
         _ => {
             let bn = ng.bn();
             let node_v = render_vec_subject(members, f, ng)?;
 
-            Ok(triples_to_vec!(
+            triples!(
                 f,
                 bn.clone(),
                 ng.nn(RDF::Type),
                 ng.nn(ty_n),
-                bn,
+                bn.clone(),
                 ng.nn(OWL::Members),
                 node_v
-            ))
+            );
+            Ok(Annotatable::Node(bn))
         }
     }
 }
 
-render_to_vec! {
-    DifferentIndividuals, self, f, ng,
+render! {
+    DifferentIndividuals, self, f, ng, Annotatable,
     {
         // Need to support also DisjointData/ObjectProperties which
         // have the same pattern
@@ -1745,8 +1752,8 @@ render_to_node! {
     }
 }
 
-render_to_vec! {
-    DisjointClasses, self, f, ng,
+render! {
+    DisjointClasses, self, f, ng, Annotatable,
     {
         // Disjointness is not transitive, so more than two members need
         // owl:AllDisjointClasses; a star of owl:disjointWith triples from

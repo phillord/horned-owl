@@ -1,0 +1,20 @@
+vocabulary <http://www.example.com/iri#> as o {
+
+	aspect A
+
+	aspect B
+
+	aspect C
+
+	scalar property d
+
+	scalar property e
+
+	scalar property f
+
+	relation r
+
+	relation s
+
+	relation t
+}
