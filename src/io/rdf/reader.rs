@@ -1273,7 +1273,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
 
         // Second pass: owl:Annotation bnodes attach nested annotations
         // to the annotation identified by (annotatedSource bnode,
-        // annotatedProperty, annotatedTarget).
+        // annotatedProperty, annotatedTarget). A source which is not an
+        // owl:Axiom is the main node of an axiom or of an anonymous
+        // ontology; those are keyed and taken when that node is read.
         for (k, v) in std::mem::take(&mut self.bnode) {
             match v.as_slice() {
                 [
@@ -1297,7 +1299,20 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                             ann_set.insert(target);
                         }
                     } else {
-                        self.bnode.insert(k, v);
+                        let key = self.config.build.as_ref().substitute_term([
+                            Term::BNode(sb_bnode.clone()),
+                            p.clone(),
+                            ob.clone(),
+                        ]);
+                        let annotations = self.parse_annotations(nested_ann)?;
+                        match self.ann_map.entry(key) {
+                            Entry::Occupied(mut e) => {
+                                e.get_mut().push(annotations);
+                            }
+                            Entry::Vacant(e) => {
+                                e.insert(OneOrMany::One(annotations));
+                            }
+                        }
                     }
                 }
                 _ => {

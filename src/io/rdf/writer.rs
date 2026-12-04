@@ -2095,12 +2095,11 @@ render! {
 /// has one) is already fixed by the time it's passed in here, so there's
 /// nothing left for a prefix to configure.
 ///
-/// `OntologyID`/`Import`/`OntologyAnnotation` need the ontology's own IRI
-/// as the subject of their triples, which isn't part of the component
-/// itself -- the first `OntologyID` seen supplies it for every `Import`/
-/// `OntologyAnnotation` that follows, so `components` must yield its
-/// `OntologyID` before any of those (the same ordering `write` already
-/// guarantees).
+/// `Import`/`OntologyAnnotation` need the ontology node as the subject of
+/// their triples, which isn't part of the component itself, so
+/// `components` must yield any `OntologyID` with an IRI before them (the
+/// same ordering `write` already guarantees). Without one, they are written
+/// on a blank node.
 pub fn write_stream<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W>, W: Write>(
     formatter: F,
     components: impl StreamOntology<A, AA>,
@@ -2118,7 +2117,7 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
         lax: config.lax,
         ..NodeGenerator::default()
     };
-    let mut ontology_iri: Option<IRI<A>> = None;
+    let mut ontology_node: Option<PNamedOrBlankNode<A>> = None;
 
     for item in components {
         let ac = match item? {
@@ -2145,24 +2144,17 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
                             ng.escaped(viri)
                         );
                     }
-                    ontology_iri = Some(iri.clone());
+                    ontology_node = Some(ng.escaped(iri).into());
                 }
             }
             Component::Import(imp) => {
-                if let Some(iri) = &ontology_iri {
-                    triples!(
-                        formatter,
-                        ng.escaped(iri),
-                        ng.nn(OWL::Imports),
-                        ng.escaped(&imp.0)
-                    );
-                }
+                let node = stream_ontology_node(&mut formatter, &mut ng, &mut ontology_node)?;
+                triples!(formatter, node, ng.nn(OWL::Imports), ng.escaped(&imp.0));
             }
             Component::OntologyAnnotation(oa) => {
-                if let Some(iri) = &ontology_iri {
-                    ng.keep_this_bn(ng.escaped(iri).into());
-                    oa.0.render(&mut formatter, &mut ng)?;
-                }
+                let node = stream_ontology_node(&mut formatter, &mut ng, &mut ontology_node)?;
+                ng.keep_this_bn(node);
+                oa.0.render(&mut formatter, &mut ng)?;
             }
             _ => {
                 ac.render(&mut formatter, &mut ng)?;
@@ -2171,6 +2163,22 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
     }
 
     Ok(formatter.finish()?)
+}
+
+/// The node of the ontology header, writing a blank node header if there
+/// is none yet.
+fn stream_ontology_node<A: ForIRI, F: RdfFormatter<A, W>, W: Write>(
+    f: &mut F,
+    ng: &mut NodeGenerator<A>,
+    node: &mut Option<PNamedOrBlankNode<A>>,
+) -> Result<PNamedOrBlankNode<A>, HornedError> {
+    if let Some(node) = node {
+        return Ok(node.clone());
+    }
+    let bn = ng.bn();
+    triples!(f, bn.clone(), ng.nn(RDF::Type), ng.nn(OWL::Ontology));
+    *node = Some(bn.clone());
+    Ok(bn)
 }
 
 #[cfg(test)]
@@ -2462,6 +2470,70 @@ mod test {
                 .any(|ac| matches!(&ac.component, Component::DeclareClass(_))),
             "expected the declared class to survive the round trip, got: {ont:#?}"
         );
+    }
+
+    // The OWL API writes this ontology as two blank nodes, so there is no
+    // bubo fixture for it.
+    fn anonymous_annotated_ontology() -> Vec<AnnotatedComponent<RcStr>> {
+        let b = Build::new_rc();
+        let comment = |text: &str, ann: BTreeSet<Annotation<RcStr>>| Annotation {
+            ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#comment"),
+            av: Literal::Simple {
+                literal: text.to_string(),
+            }
+            .into(),
+            ann,
+        };
+        let nested = BTreeSet::from([comment("nested", BTreeSet::new())]);
+        vec![
+            OntologyAnnotation(comment("annotated", nested)).into(),
+            OntologyAnnotation(comment("plain", BTreeSet::new())).into(),
+            Import(b.iri("http://www.example.com/import")).into(),
+            DeclareClass(b.class("http://www.example.com/A")).into(),
+        ]
+    }
+
+    #[rstest]
+    fn anonymous_ontology_annotations_round_trip(
+        #[values(
+            oxrdfio::RdfFormat::RdfXml,
+            oxrdfio::RdfFormat::Turtle,
+            oxrdfio::RdfFormat::NTriples
+        )]
+        format: oxrdfio::RdfFormat,
+        #[values(false, true)] streaming: bool,
+    ) {
+        let want: SetOntology<RcStr> = anonymous_annotated_ontology().into_iter().collect();
+
+        let out = if streaming {
+            let formatter = WriterQuadSerializerAdaptor::new(
+                RdfSerializer::from_format(format).for_writer(Vec::new()),
+            );
+            let items = anonymous_annotated_ontology()
+                .into_iter()
+                .map(|c| Ok(StreamComponent::Component(c)));
+            write_stream::<RcStr, AnnotatedComponent<RcStr>, _, _>(formatter, items).unwrap()
+        } else {
+            let amo: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+                want.clone().into();
+            let mut buf = Vec::new();
+            write_to_rdf_format(&mut buf, &amo, format.file_extension()).unwrap();
+            buf
+        };
+
+        let build = Build::new_rc();
+        let config = crate::io::RDFParserConfiguration {
+            format: Some(format),
+            ..crate::io::ParserConfiguration::new(&build).into()
+        };
+        let (got, incomplete) = crate::io::rdf::reader::read::<RcStr, RcAnnotatedComponent, _, _>(
+            &mut &out[..],
+            config,
+        )
+        .unwrap();
+
+        assert!(incomplete.is_complete(), "{incomplete:#?}");
+        assert_eq!(SetOntology::from(got), want);
     }
 
     #[cfg(test)]

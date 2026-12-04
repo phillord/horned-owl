@@ -58,3 +58,22 @@ fn anonymous_header_keeps_annotations() {
         .count();
     assert_eq!(n, 2);
 }
+
+#[test]
+fn anonymous_header_keeps_annotations_on_annotations() {
+    let src = format!(
+        "{TTL}_:o a owl:Ontology ; rdfs:comment \"c\" .
+[] a owl:Annotation ; owl:annotatedSource _:o ; owl:annotatedProperty rdfs:comment ;
+   owl:annotatedTarget \"c\" ; rdfs:comment \"nested\" ."
+    );
+    let (ont, complete) = parse(&src, oxrdfio::RdfFormat::Turtle);
+    assert!(complete);
+    let nested: Vec<_> = ont
+        .iter()
+        .filter_map(|c| match &c.component {
+            Component::OntologyAnnotation(oa) => Some(oa.0.ann.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(nested, vec![1]);
+}
