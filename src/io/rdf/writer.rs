@@ -36,8 +36,13 @@ pub struct RDFWriterConfiguration {
     ///   serialised.
     /// - IRIs are written out as-is, without the RFC 3987 escaping scan
     ///   added for #232; this is the pre-#232 (fast) behaviour.
+    /// - undeclared classes in `EquivalentClasses` are typed `owl:Class`,
+    ///   and (except by [`write_stream`]) undeclared properties are
+    ///   declared according to their use, as neither can otherwise be read
+    ///   back.
     ///
-    /// In strict mode: the axioms above are silently dropped instead, and
+    /// In strict mode: the axioms above are silently dropped instead,
+    /// nothing is declared, and
     /// every IRI is scanned and percent-encoded where necessary to
     /// guarantee a re-readable, spec-valid output (#232), at the cost of
     /// that scan (#280).
@@ -660,7 +665,7 @@ impl<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W>, W: Write> Render<A, F, (
         }
 
         if ng.lax {
-            for cmp in undeclared_properties(self) {
+            for cmp in undeclared_entities(self) {
                 AnnotatedComponent::from(cmp).render(f, ng)?;
             }
         }
@@ -671,6 +676,52 @@ impl<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W>, W: Write> Render<A, F, (
         }
 
         Ok(())
+    }
+}
+
+/// The classes which are members of an `EquivalentClasses`, and those which
+/// need no declaration there.
+///
+/// `owl:equivalentClass` also relates datatypes, so the triples alone do
+/// not say what an undeclared member is.
+struct EquivalentClassUsage<A: ForIRI> {
+    declared: HashSet<IRI<A>>,
+    used: BTreeSet<IRI<A>>,
+}
+
+impl<A: ForIRI> Default for EquivalentClassUsage<A> {
+    fn default() -> Self {
+        EquivalentClassUsage {
+            declared: HashSet::new(),
+            used: BTreeSet::new(),
+        }
+    }
+}
+
+impl<A: ForIRI> EquivalentClassUsage<A> {
+    fn add(&mut self, cmp: &Component<A>) {
+        match cmp {
+            Component::DeclareClass(d) => {
+                self.declared.insert(d.0.0.clone());
+            }
+            Component::DeclareDatatype(d) => {
+                self.declared.insert(d.0.0.clone());
+            }
+            Component::EquivalentClasses(ec) => {
+                self.used.extend(ec.0.iter().filter_map(|ce| match ce {
+                    ClassExpression::Class(c) => Some(c.0.clone()),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    fn undeclared(&self) -> impl Iterator<Item = Component<A>> + '_ {
+        self.used
+            .iter()
+            .filter(|i| !self.declared.contains(*i) && Vocab::lookup(i.as_ref()).is_none())
+            .map(|i| DeclareClass(Class(i.clone())).into())
     }
 }
 
@@ -703,12 +754,14 @@ impl<A: ForIRI> crate::visitor::immutable::Visit<A> for PropertyUsage<A> {
     }
 }
 
-/// Declarations for the properties that are used but never declared.
+/// Declarations for the entities that are used but never declared, where
+/// the output cannot be read back without them: all properties, and the
+/// classes in `EquivalentClasses`.
 ///
-/// The kind is inferred from usage with the RDF reader's precedence: an
+/// The kind of a property is inferred from usage with the RDF reader's precedence: an
 /// object property beats a data property, which beats an annotation
 /// property. Properties declared as any kind are left alone.
-fn undeclared_properties<A: ForIRI, AA: ForIndex<A>>(
+fn undeclared_entities<A: ForIRI, AA: ForIndex<A>>(
     ont: &ComponentMappedOntology<A, AA>,
 ) -> Vec<Component<A>> {
     let mut walk = crate::visitor::immutable::Walk::new(PropertyUsage {
@@ -717,9 +770,11 @@ fn undeclared_properties<A: ForIRI, AA: ForIndex<A>>(
         data: BTreeSet::new(),
         annotation: BTreeSet::new(),
     });
+    let mut classes = EquivalentClassUsage::default();
     for cmp in ont.i().iter() {
         let cmp: &AnnotatedComponent<A> = cmp.borrow();
         walk.annotated_component(cmp);
+        classes.add(&cmp.component);
     }
     let u = walk.into_visit();
 
@@ -730,7 +785,7 @@ fn undeclared_properties<A: ForIRI, AA: ForIndex<A>>(
             && !is_annotation_builtin(i.as_ref())
     };
 
-    let mut out = vec![];
+    let mut out: Vec<Component<A>> = classes.undeclared().collect();
     for iri in u.object.iter().filter(|i| open(i)) {
         out.push(DeclareObjectProperty(ObjectProperty(iri.clone())).into());
     }
@@ -2107,6 +2162,9 @@ render! {
 /// `components` must yield any `OntologyID` with an IRI before them (the
 /// same ordering `write` already guarantees). Without one, they are written
 /// on a blank node.
+///
+/// In lax mode, the types of any undeclared classes in `EquivalentClasses`
+/// are written after the last component.
 pub fn write_stream<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W>, W: Write>(
     formatter: F,
     components: impl StreamOntology<A, AA>,
@@ -2125,6 +2183,7 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
         ..NodeGenerator::default()
     };
     let mut ontology_node: Option<PNamedOrBlankNode<A>> = None;
+    let mut classes = EquivalentClassUsage::default();
 
     for item in components {
         let ac = match item? {
@@ -2164,9 +2223,16 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
                 oa.0.render(&mut formatter, &mut ng)?;
             }
             _ => {
+                if ng.lax {
+                    classes.add(&ac.component);
+                }
                 ac.render(&mut formatter, &mut ng)?;
             }
         }
+    }
+
+    for cmp in classes.undeclared() {
+        AnnotatedComponent::from(cmp).render(&mut formatter, &mut ng)?;
     }
 
     Ok(formatter.finish()?)
@@ -2732,6 +2798,61 @@ mod test {
         assert!(!s.contains("ObjectProperty"), "{s}");
         assert!(!s.contains("DatatypeProperty"), "{s}");
         assert!(!s.contains("AnnotationProperty"), "{s}");
+    }
+
+    // The OWL API declares every class it uses, so there is no bubo fixture
+    // for these.
+    #[rstest]
+    fn lax_write_types_undeclared_equivalent_classes(#[values(false, true)] streaming: bool) {
+        let b = Build::new_rc();
+        let class = |n: &str| b.class(format!("http://example.com/{n}"));
+        let axiom: AnnotatedComponent<RcStr> = EquivalentClasses(vec![
+            class("A").into(),
+            class("B").into(),
+            b.class("http://www.w3.org/2002/07/owl#Thing").into(),
+        ])
+        .into();
+
+        let out = if streaming {
+            let formatter = WriterQuadSerializerAdaptor::new(
+                RdfSerializer::from_format(oxrdfio::RdfFormat::RdfXml).for_writer(Vec::new()),
+            );
+            let items = std::iter::once(Ok(StreamComponent::Component(axiom)));
+            write_stream::<RcStr, AnnotatedComponent<RcStr>, _, _>(formatter, items).unwrap()
+        } else {
+            let mut ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+                ComponentMappedOntology::new_rc();
+            ont.insert(axiom);
+            let mut buf = Vec::new();
+            write(&mut buf, &ont, None).unwrap();
+            buf
+        };
+
+        // The three members come back as pairs.
+        let round = read_ok(&mut &out[..]);
+        let count = |kind: ComponentKind| {
+            round
+                .iter()
+                .filter(|ac| ac.component.kind() == kind)
+                .count()
+        };
+        assert_eq!(count(ComponentKind::EquivalentClasses), 2);
+        assert_eq!(count(ComponentKind::DeclareClass), 2);
+    }
+
+    #[test]
+    fn strict_write_does_not_type_undeclared_equivalent_classes() {
+        let b = Build::new_rc();
+        let mut ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+            ComponentMappedOntology::new_rc();
+        ont.insert(EquivalentClasses(vec![
+            b.class("http://example.com/A").into(),
+            b.class("http://example.com/B").into(),
+        ]));
+        let mut buf = Vec::new();
+        write_with_config(&mut buf, &ont, None, RDFWriterConfiguration { lax: false }).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        assert!(!s.contains("owl:Class"), "{s}");
     }
 
     #[test]
