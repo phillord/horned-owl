@@ -248,7 +248,7 @@ pub fn resolve_iri<'a, A: ForIRI + 'a, IO: Into<Option<&'a IRI<A>>>>(
         if let Some(doc_iri) = doc_iri {
             // take the extension of the doc_iri and assume we have the same thing
             // and try again
-            let doc_ext = doc_iri.split_once('.').map(|(_, ext)| ext).unwrap_or("");
+            let doc_ext = Path::new(doc_iri.as_ref()).extension().unwrap_or_default();
             local.set_extension(doc_ext);
 
             let doc_file_exists = local.try_exists()?;

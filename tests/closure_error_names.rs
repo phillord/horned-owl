@@ -156,3 +156,14 @@ fn good_closure_is_unchanged() {
     assert_eq!(read(&a).unwrap(), 2);
     let _ = b;
 }
+
+#[test]
+fn unresolvable_http_import_is_an_error() {
+    // The dot in the directory name must not be read as starting an extension.
+    let dir = tempfile::Builder::new().prefix(".tmp").tempdir().unwrap();
+    let import = "http://example.org/missing";
+    let a = write(dir.path(), "a.ofn", &ofn(&[import], ""));
+    let e = failing(&a);
+    assert!(matches!(e, HornedError::ImportError(_)), "{e}");
+    assert!(e.to_string().contains(import), "{e}");
+}
