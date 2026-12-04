@@ -618,6 +618,10 @@ pub struct OntologyParser<
     state: OntologyParserState,
     // The blank node standing for an anonymous ontology, if the input has one.
     ontology_bnode: Option<BNode<A>>,
+    // Undeclared properties that usage shows to be object or data
+    // properties. Empty unless lax.
+    object_evidence: HashSet<IRI<A>>,
+    data_evidence: HashSet<IRI<A>>,
     // AA is otherwise unreferenced
     p: PhantomData<AA>,
 }
@@ -645,6 +649,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             variable: d!(),
             state: OntologyParserState::New,
             ontology_bnode: None,
+            object_evidence: d!(),
+            data_evidence: d!(),
             p: d!(),
         }
     }
@@ -1728,8 +1734,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     /// declaration or, for BNode the presence of an
     /// ObjectPropertyExpression.
     ///
-    /// In lax mode, return an ObjectProperty if no declaration is
-    /// known.
+    /// In lax mode, if no declaration is known, return a DataProperty
+    /// if only data usage is known and an ObjectProperty otherwise.
     fn distinguish_retrieve_property_kind(
         &mut self,
         term: &Term<A>,
@@ -1749,6 +1755,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
                 Some(NamedOWLEntityKind::ObjectProperty) => {
                     Some(PropertyExpression::ObjectPropertyExpression(iri.into()))
+                }
+                _ if self.data_evidence.contains(iri) && !self.object_evidence.contains(iri) => {
+                    Some(PropertyExpression::DataProperty(iri.into()))
                 }
                 _ if self.config.lax => {
                     Some(PropertyExpression::ObjectPropertyExpression(iri.into()))
@@ -1906,8 +1915,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     }
 
     /// `distinguish_retrieve_property_kind` for the property of a
-    /// restriction. In lax mode an annotation property is read as a data
-    /// or object property if `is_data` says which the restriction needs.
+    /// restriction. In lax mode an annotation or undeclared property is
+    /// read as a data or object property if `is_data` says which the
+    /// restriction needs.
     fn restriction_property_kind(
         &mut self,
         term: &Term<A>,
@@ -1915,14 +1925,54 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         ic: &[&DeclarationMappedIndex<A, AA>],
     ) -> Option<PropertyExpression<A>> {
         let pe = self.distinguish_retrieve_property_kind(term, ic)?;
-        Some(match (pe, is_data) {
-            (PropertyExpression::AnnotationProperty(ap), Some(true)) if self.config.lax => {
-                PropertyExpression::DataProperty(DataProperty(ap.0))
-            }
-            (PropertyExpression::AnnotationProperty(ap), Some(false)) if self.config.lax => {
-                PropertyExpression::ObjectPropertyExpression(ObjectProperty(ap.0).into())
-            }
-            (pe, _) => pe,
+        let iri = match (&pe, term) {
+            _ if !self.config.lax => return Some(pe),
+            (PropertyExpression::AnnotationProperty(ap), _) => ap.0.clone(),
+            (_, Term::Iri(iri)) if !self.is_declared_property(iri, ic) => iri.clone(),
+            _ => return Some(pe),
+        };
+        Some(match is_data {
+            Some(true) => PropertyExpression::DataProperty(DataProperty(iri)),
+            Some(false) => PropertyExpression::ObjectPropertyExpression(ObjectProperty(iri).into()),
+            None => pe,
+        })
+    }
+
+    /// Is `iri` declared as any kind of property, in this ontology or its
+    /// import closure?
+    fn is_declared_property(&self, iri: &IRI<A>, ic: &[&DeclarationMappedIndex<A, AA>]) -> bool {
+        [
+            NamedOWLEntityKind::AnnotationProperty,
+            NamedOWLEntityKind::ObjectProperty,
+            NamedOWLEntityKind::DataProperty,
+        ]
+        .into_iter()
+        .any(|k| self.iri_is_kind(iri, k, ic))
+    }
+
+    /// The properties that a restriction uses with a data range or a
+    /// literal value.
+    fn data_restriction_properties<'a>(
+        &'a self,
+        ic: &'a [&DeclarationMappedIndex<A, AA>],
+    ) -> impl Iterator<Item = IRI<A>> + 'a {
+        self.bnode.values().filter_map(move |v| {
+            let triples = v.as_slice();
+            let property = triples.iter().find_map(|t| match t {
+                [_, Term::OWL(VOWL::OnProperty), Term::Iri(p)] => Some(p),
+                _ => None,
+            })?;
+            triples
+                .iter()
+                .any(|t| match t {
+                    [_, Term::OWL(VOWL::SomeValuesFrom | VOWL::AllValuesFrom), filler] => {
+                        self.filler_is_data(filler, ic) == Some(true)
+                    }
+                    [_, Term::OWL(VOWL::HasValue), Term::Literal(_)]
+                    | [_, Term::OWL(VOWL::OnDataRange), _] => true,
+                    _ => false,
+                })
+                .then(|| property.clone())
         })
     }
 
@@ -2250,12 +2300,14 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     }
 
     /// The undeclared properties that the other triples show to be object
-    /// or data properties, for lax reading of `s p o` triples.
+    /// or data properties, for lax reading.
     ///
     /// Object properties are those with an inverse, a property chain, an
     /// object-only characteristic or a class as range; data properties are
-    /// those with a datatype as range. A sub or super property of a property
-    /// of a kind has that kind too. Anything else is read as an annotation.
+    /// those with a datatype as range or a data restriction. A sub or super
+    /// property of a property of a kind has that kind too.
+    ///
+    /// Must follow `data_ranges` and precede `class_expressions`.
     #[allow(clippy::type_complexity)]
     fn property_kind_evidence(
         &self,
@@ -2266,6 +2318,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         if !self.config.lax {
             return (object, data);
         }
+        data.extend(self.data_restriction_properties(ic));
         let mut sub_of: Vec<(IRI<A>, IRI<A>)> = vec![];
         for t in &self.simple {
             match t.triple() {
@@ -2294,6 +2347,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
                 [Term::Iri(p), Term::RDFS(VRDFS::Range), range] => {
                     let is_datatype = match range {
+                        Term::BNode(id) => self.data_range.contains_key(id),
                         Term::Iri(r) => {
                             r.as_ref() == "http://www.w3.org/2000/01/rdf-schema#Literal"
                                 || self.term_is_kind(range, NamedOWLEntityKind::Datatype, ic)
@@ -2331,17 +2385,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             }
         }
         // An explicit declaration is never overridden.
-        let declared = |iri: &IRI<A>| {
-            [
-                NamedOWLEntityKind::AnnotationProperty,
-                NamedOWLEntityKind::ObjectProperty,
-                NamedOWLEntityKind::DataProperty,
-            ]
-            .into_iter()
-            .any(|k| self.iri_is_kind(iri, k, ic))
-        };
-        object.retain(|i| !declared(i));
-        data.retain(|i| !declared(i));
+        object.retain(|i| !self.is_declared_property(i, ic));
+        data.retain(|i| !self.is_declared_property(i, ic));
         (object, data)
     }
 
@@ -2514,8 +2559,6 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
             }
         }
-
-        let (object_evidence, data_evidence) = self.property_kind_evidence(ic);
 
         for t in std::mem::take(&mut self.simple)
             .into_iter()
@@ -2862,7 +2905,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
                 [Term::Iri(sub), Term::Iri(pred), t @ Term::Literal(_)] => {
                     if self.iri_is_kind(pred, NamedOWLEntityKind::DataProperty, ic)
-                        || (self.config.lax && data_evidence.contains(pred))
+                        || self.data_evidence.contains(pred)
                     {
                         ok_some! {
                             DataPropertyAssertion {
@@ -2877,7 +2920,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
                 [Term::Iri(sub), Term::Iri(pred), Term::Iri(obj)] => {
                     if self.iri_is_kind(pred, NamedOWLEntityKind::ObjectProperty, ic)
-                        || (self.config.lax && object_evidence.contains(pred))
+                        || self.object_evidence.contains(pred)
                     {
                         Ok(Some(
                             ObjectPropertyAssertion {
@@ -3317,6 +3360,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
 
         // Table 8:
         self.object_property_expressions();
+
+        (self.object_evidence, self.data_evidence) = self.property_kind_evidence(ic);
 
         // Table 13: Parsing of Class Expressions
         self.class_expressions(ic)?;
@@ -4586,6 +4631,165 @@ o:C rdf:type owl:Class .
             Component::DataPropertyAssertion(a) if a.dp.0.as_ref() == "http://example.org/p#size"
         )));
         assert!(!annotated.contains(&"http://example.org/p#rel".to_string()));
+    }
+
+    // Hand-written from here: the OWL API declares a property when it
+    // writes it.
+    fn read_undeclared(body: &str, lax: bool) -> (Vec<Component<RcStr>>, bool) {
+        let ttl = format!(
+            r#"@prefix : <http://example.org/u#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<http://example.org/u> a owl:Ontology .
+:C a owl:Class .
+:D a owl:Class .
+:T a rdfs:Datatype .
+{body}"#
+        );
+        let (ont, complete) = read_ttl_set(&ttl, lax);
+        (
+            ont.iter().map(|ac| ac.component.clone()).collect(),
+            complete,
+        )
+    }
+
+    fn property_axiom_kinds(components: &[Component<RcStr>]) -> Vec<ComponentKind> {
+        let mut kinds: Vec<_> = components
+            .iter()
+            .map(|c| c.kind())
+            .filter(|k| {
+                !matches!(
+                    k,
+                    ComponentKind::OntologyID
+                        | ComponentKind::DocIRI
+                        | ComponentKind::DeclareClass
+                        | ComponentKind::DeclareDatatype
+                        | ComponentKind::SubClassOf
+                )
+            })
+            .collect();
+        kinds.sort();
+        kinds
+    }
+
+    #[rstest]
+    fn lax_reads_data_restriction_on_undeclared_property(
+        #[values(
+            "owl:someValuesFrom xsd:string",
+            "owl:someValuesFrom rdfs:Literal",
+            "owl:someValuesFrom :T",
+            "owl:someValuesFrom [ a rdfs:Datatype ; owl:oneOf (\"x\") ]",
+            "owl:allValuesFrom xsd:string",
+            "owl:hasValue \"x\"",
+            "owl:onDataRange xsd:string ;
+             owl:minQualifiedCardinality \"1\"^^xsd:nonNegativeInteger"
+        )]
+        filler: &str,
+    ) {
+        let (components, complete) = read_undeclared(
+            &format!(
+                ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; {filler} ] .
+                 :D rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+                   owl:maxCardinality \"1\"^^xsd:nonNegativeInteger ] .
+                 :p a owl:FunctionalProperty ; rdfs:domain :C .
+                 :q rdfs:subPropertyOf :p .
+                 :a :p \"x\" ."
+            ),
+            true,
+        );
+        assert!(complete, "{components:?}");
+        let mut expected = [
+            ComponentKind::SubDataPropertyOf,
+            ComponentKind::FunctionalDataProperty,
+            ComponentKind::DataPropertyDomain,
+            ComponentKind::DataPropertyAssertion,
+        ];
+        expected.sort();
+        assert_eq!(
+            property_axiom_kinds(&components),
+            expected,
+            "{components:?}"
+        );
+        let data_restrictions = components
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Component::SubClassOf(SubClassOf {
+                        sup: ClassExpression::DataSomeValuesFrom { .. }
+                            | ClassExpression::DataAllValuesFrom { .. }
+                            | ClassExpression::DataHasValue { .. }
+                            | ClassExpression::DataMinCardinality { .. }
+                            | ClassExpression::DataMaxCardinality { .. },
+                        ..
+                    })
+                )
+            })
+            .count();
+        assert_eq!(data_restrictions, 2, "{components:?}");
+    }
+
+    // As the OWL API reads these.
+    #[rstest]
+    fn lax_reads_functional_property_by_range(
+        #[values(
+            ("xsd:string", ComponentKind::FunctionalDataProperty),
+            ("[ a rdfs:Datatype ; owl:oneOf (\"x\") ]", ComponentKind::FunctionalDataProperty),
+            (":C", ComponentKind::FunctionalObjectProperty)
+        )]
+        case: (&str, ComponentKind),
+    ) {
+        let (range, kind) = case;
+        let (components, complete) = read_undeclared(
+            &format!(":p a owl:FunctionalProperty ; rdfs:range {range} ."),
+            true,
+        );
+        assert!(complete, "{components:?}");
+        assert!(
+            components.iter().any(|c| c.kind() == kind),
+            "{components:?}"
+        );
+    }
+
+    // Each restriction follows its own filler, as in the OWL API.
+    #[test]
+    fn lax_reads_restrictions_of_both_kinds_by_filler() {
+        let (components, complete) = read_undeclared(
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom xsd:string ] .
+             :D rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom [ a owl:Class ; owl:unionOf (:C :D) ] ] .",
+            true,
+        );
+        assert!(complete, "{components:?}");
+        for data in [true, false] {
+            assert!(
+                components.iter().any(|c| matches!(
+                    c,
+                    Component::SubClassOf(SubClassOf { sup, .. }) if match sup {
+                        ClassExpression::DataSomeValuesFrom { .. } => data,
+                        ClassExpression::ObjectSomeValuesFrom { .. } => !data,
+                        _ => false,
+                    }
+                )),
+                "{components:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn strict_ignores_data_restriction_on_undeclared_property() {
+        let (components, complete) = read_undeclared(
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom xsd:string ] .",
+            false,
+        );
+        assert!(!complete);
+        assert!(
+            property_axiom_kinds(&components).is_empty(),
+            "{components:?}"
+        );
     }
 
     #[test]
