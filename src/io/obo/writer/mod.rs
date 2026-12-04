@@ -277,6 +277,21 @@ impl<A: ForIRI> State<A> {
         fresh
     }
 
+    /// The declaration of, or an annotation on, an individual with no
+    /// oboInOwl:id. It gets no `[Instance]` stanza, which ROBOT cannot read,
+    /// so `owl-axioms:` carries it.
+    fn is_idless_individual_component(&self, c: &Component<A>) -> bool {
+        let iri: &str = match c {
+            Component::DeclareNamedIndividual(d) => d.0.0.as_ref(),
+            Component::AnnotationAssertion(a) => match &a.subject {
+                crate::model::AnnotationSubject::IRI(s) => s.as_ref(),
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.kinds.get(iri) == Some(&Kind::Instance) && !self.ids.contains_key(iri)
+    }
+
     /// Attach the clauses of `comps` to their stanzas, and collect their
     /// header lines and the components with no OBO form.
     fn process<'a>(
@@ -321,21 +336,24 @@ impl<A: ForIRI> State<A> {
             let mut wrote = false;
             for (owner_iri, line) in clause_lines(ac, &cz) {
                 // An annotation on an entity with no oboInOwl:id (typically an
-                // imported one) still gets a stanza, under its compressed IRI.
-                // Reading it back stamps an oboInOwl:id on the entity.
+                // imported one) still gets a stanza, under its compressed IRI,
+                // unless it is an individual. Reading it back stamps an
+                // oboInOwl:id on the entity.
                 let keyed = key_of(&owner_iri);
                 if keyed.is_none() {
                     no_id.push(owner_iri.clone());
                 }
                 let key = keyed.or_else(|| {
-                    (is_idless_stanza_annotation(&ac.component) && !is_builtin_property(&owner_iri))
-                        .then(|| {
-                            let kind = *self.kinds.get(&owner_iri).unwrap_or(&Kind::Term);
-                            let id = idless
-                                .entry(owner_iri.clone())
-                                .or_insert_with(|| cz(&owner_iri));
-                            (kind, id.clone())
-                        })
+                    let kind = *self.kinds.get(&owner_iri).unwrap_or(&Kind::Term);
+                    (kind != Kind::Instance
+                        && is_idless_stanza_annotation(&ac.component)
+                        && !is_builtin_property(&owner_iri))
+                    .then(|| {
+                        let id = idless
+                            .entry(owner_iri.clone())
+                            .or_insert_with(|| cz(&owner_iri));
+                        (kind, id.clone())
+                    })
                 });
                 if let Some(key) = key {
                     written.push((owner_iri, key.0));
@@ -349,7 +367,11 @@ impl<A: ForIRI> State<A> {
             wrote |= !hlines.is_empty();
             header.extend(hlines);
 
-            if !wrote && (!is_never_axiom_fallback(&ac.component) || is_unused_id(ac, &self.ids)) {
+            if !wrote
+                && (!is_never_axiom_fallback(&ac.component)
+                    || is_unused_id(ac, &self.ids)
+                    || self.is_idless_individual_component(&ac.component))
+            {
                 unhandled.push(ac.clone());
             }
         }
@@ -1407,6 +1429,72 @@ mod tests {
             })
             .collect();
         assert_eq!(kinds, ["annotation"], "{}", String::from_utf8_lossy(&out));
+    }
+
+    /// ROBOT cannot read an `[Instance]` stanza, so an individual with no
+    /// oboInOwl:id is carried by `owl-axioms:`.
+    #[test]
+    fn individual_without_id_gets_no_instance_stanza() {
+        let ont = idless_individual_ontology();
+        let out = super::write(Vec::new(), &ont, None).unwrap();
+        check_idless_individual(&ont, std::str::from_utf8(&out).unwrap());
+    }
+
+    /// The same through the streaming writer, a component per chunk.
+    #[test]
+    fn streamed_individual_without_id_gets_no_instance_stanza() {
+        let ont = idless_individual_ontology();
+        let items = ont
+            .iter()
+            .map(|ac| Ok(crate::io::StreamComponent::Component(ac.clone())));
+        let out = super::write_stream_chunked(Vec::new(), items, 1).unwrap();
+        check_idless_individual(&ont, std::str::from_utf8(&out).unwrap());
+    }
+
+    fn idless_individual_ontology() -> ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> {
+        use crate::model::*;
+        let b = Build::new_rc();
+        let iri = "http://purl.obolibrary.org/obo/IAO_0000125";
+        let mut cmo = ComponentMappedOntology::<RcStr, AnnotatedComponent<RcStr>>::default();
+        cmo.insert(DeclareNamedIndividual(b.named_individual(iri)));
+        for (ap, literal) in [
+            (
+                "http://www.w3.org/2000/01/rdf-schema#label",
+                "an individual",
+            ),
+            ("http://www.w3.org/2002/07/owl#deprecated", "true"),
+        ] {
+            cmo.insert(AnnotationAssertion {
+                subject: AnnotationSubject::IRI(b.iri(iri)),
+                ann: Annotation {
+                    ap: b.annotation_property(ap),
+                    av: AnnotationValue::Literal(Literal::Simple {
+                        literal: literal.to_string(),
+                    }),
+                    ann: Default::default(),
+                },
+            });
+        }
+        cmo.insert(ClassAssertion {
+            ce: b.class("http://purl.obolibrary.org/obo/IAO_0000078").into(),
+            i: b.named_individual(iri).into(),
+        });
+        cmo
+    }
+
+    fn check_idless_individual(
+        ont: &ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>>,
+        out: &str,
+    ) {
+        assert!(!out.contains("[Instance]"), "{out}");
+        let back = read(out);
+        for ac in ont.iter() {
+            assert!(
+                back.iter().any(|b| b == ac),
+                "lost {:?} from:\n{out}",
+                ac.component
+            );
+        }
     }
 
     /// read(write(read(x))) == read(x) over every fixture in the oracle corpus.
