@@ -834,6 +834,8 @@ render! {
             );
             ng.keep_this_bn(ann_bn);
             self.ann.render(f, ng)?;
+            // The annotations that follow this one are on `bn` again.
+            ng.keep_this_bn(bn.clone());
         }
 
         Ok(triple!(f, bn, node_ap, obj))

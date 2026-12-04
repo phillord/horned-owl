@@ -1,0 +1,27 @@
+Prefix(:=<http://www.example.com/iri#>)
+Prefix(o:=<http://www.example.com/iri#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<http://www.example.com/iri>
+<http://www.example.com/viri>
+
+Declaration(Class(o:A))
+Declaration(Class(o:B))
+Declaration(Class(o:C))
+
+
+############################
+#   Classes
+############################
+
+# Class: <http://www.example.com/iri#A> (<http://www.example.com/iri#A>)
+
+SubClassOf(Annotation(Annotation(rdfs:comment "Annotation on the annotation") rdfs:comment "An annotated annotation") Annotation(rdfs:label "A second annotation") o:A ObjectUnionOf(o:B o:C))
+
+
+)
