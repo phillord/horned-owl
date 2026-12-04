@@ -3,7 +3,9 @@ use clap::Arg;
 
 use clap::ArgMatches;
 
+use horned_bin::{config::parser_config, input};
 use horned_owl::error::HornedError;
+use horned_owl::model::Build;
 
 use horned_pretty_rdf::{PTriple, RdfFormatter};
 use oxrdfio::RdfParser;
@@ -24,7 +26,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
@@ -50,7 +52,10 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
 
     let filter = matches.value_of("filter");
 
-    let file = File::open(input)?;
+    let b = Build::new_rc();
+    let input = input::open(input, &parser_config(matches, &b))?;
+
+    let file = File::open(input.path())?;
     let bufreader = BufReader::new(file);
     let v: Vec<String> = RdfParser::from_format(oxrdfio::RdfFormat::RdfXml)
         .for_reader(bufreader)
@@ -106,7 +111,7 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
                 horned_pretty_rdf::ChunkedRdfXmlFormatterConfig::all(),
             )?;
         //let mut f = rio_xml::RdfXmlFormatter::with_indentation(&b, 4)?;
-        let file = File::open(input)?;
+        let file = File::open(input.path())?;
         let bufreader = BufReader::new(file);
 
         let triples: Vec<PTriple<String>> = RdfParser::from_format(oxrdfio::RdfFormat::RdfXml)

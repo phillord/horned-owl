@@ -20,7 +20,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )

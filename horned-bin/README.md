@@ -114,3 +114,11 @@ relying on `parse`'s exit code -- or inspect `unparsed`'s/`dump`'s printed
 output yourself if you need the incomplete remainder itself, not just a
 pass/fail signal.
 
+
+### IRI input
+
+Every tool that reads an ontology accepts an `http`, `https` or `file` IRI
+wherever it accepts a path. A remote document is fetched to a temporary
+copy, its format detected from its content or, failing that, the IRI's
+extension, and its imports are resolved by IRI. `materialize` instead saves
+the document and its imports in the working directory.

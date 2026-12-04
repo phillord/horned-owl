@@ -25,6 +25,7 @@ horned-profile={workspace=true}
 horned-oml={workspace=true, optional=true}
 oxrdf={workspace=true}
 oxrdfio={workspace=true}
+tempfile = "3"
 
 [features]
 # Read OML (.oml) files.

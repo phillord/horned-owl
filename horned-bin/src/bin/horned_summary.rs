@@ -4,8 +4,8 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
+    input,
     naming::name,
-    parse_path_imports,
     summary::summarize,
     with_detected_rdf_format,
 };
@@ -13,8 +13,6 @@ use horned_owl::io::ResourceType;
 
 use horned_owl::error::HornedError;
 use horned_owl::model::Build;
-
-use std::path::Path;
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -29,7 +27,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true),
         )
 }
@@ -41,9 +39,10 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
 
     let b = Build::new();
     let config = parser_config(matches, &b);
-    let parsed = parse_path_imports(Path::new(input), config.clone(), imports(matches))?;
+    let input = input::open(input, &config)?;
+    let parsed = input.parse(config.clone(), imports(matches))?;
     let resource_type = parsed.resource_type();
-    let rdf_format = with_detected_rdf_format(Path::new(input), config.into()).format;
+    let rdf_format = with_detected_rdf_format(input.path(), config.into()).format;
     let (ont, p, i) = parsed.decompose();
 
     let summary = summarize(ont);

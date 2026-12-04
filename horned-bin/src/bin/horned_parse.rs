@@ -4,13 +4,11 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
-    parse_path_imports,
+    input,
 };
 
 use horned_owl::error::HornedError;
 use horned_owl::model::Build;
-
-use std::path::Path;
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -25,7 +23,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
@@ -37,11 +35,8 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
     })?;
 
     let b = Build::new();
-    parse_path_imports(
-        Path::new(input),
-        parser_config(matches, &b),
-        imports(matches),
-    )?;
+    input::open(input, &parser_config(matches, &b))?
+        .parse(parser_config(matches, &b), imports(matches))?;
 
     println!("Parse Complete: {input:?}");
     Ok(())

@@ -4,14 +4,14 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
-    parse_path_imports, write,
+    input, write,
 };
 
 use horned_owl::error::HornedError;
 use horned_owl::model::Build;
 use horned_owl::ontology::component_mapped::RcComponentMappedOntology;
 
-use std::{fs::File, io::stdout, path::Path};
+use std::{fs::File, io::stdout};
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -26,7 +26,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
@@ -53,11 +53,8 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
     let to = matches.value_of("to").unwrap();
 
     let b = Build::new();
-    let res = parse_path_imports(
-        Path::new(input),
-        parser_config(matches, &b),
-        imports(matches),
-    )?;
+    let res = input::open(input, &parser_config(matches, &b))?
+        .parse(parser_config(matches, &b), imports(matches))?;
     let amo: RcComponentMappedOntology = res.into();
 
     match matches.value_of("to-file") {

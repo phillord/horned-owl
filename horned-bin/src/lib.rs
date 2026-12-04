@@ -19,8 +19,9 @@ use std::{
     fs::File,
     io::{BufReader, Write as StdWrite},
     path::{Path, PathBuf},
-    str::FromStr,
 };
+
+pub mod input;
 
 pub mod error {
     use super::*;
@@ -286,21 +287,15 @@ pub fn materialize<B: AsRef<Build<RcStr>> + Clone>(
     let mut v = vec![];
     let b = Build::new();
 
-    // We need to determine at this point whether we have an IRI or a file location, already.
-    let parsed = oxiri::Iri::parse(file_or_iri);
-
-    // If it is an IRI then we need to run ensure_local on it to bring it local
-    // If it is a file location, then we just turn it into a path buf
-    // Can we just do this with parse_iri method from OxIri?
-
-    let file_pathbuf = match parsed {
-        Result::Ok(_) => ensure_local(
-            &b.iri(file_or_iri),
+    // A remote document is saved locally, beside which its imports go.
+    let file_pathbuf = match input::locate(file_or_iri) {
+        input::Location::Remote(iri) => ensure_local(
+            &b.iri(iri),
             None,
             config.remote_body_limit,
             config.local_only,
         )?,
-        Result::Err(_) => PathBuf::from_str(file_or_iri).expect("Result is infallable"),
+        input::Location::File(path) => path,
     };
 
     materialize_1(&file_pathbuf, config, &mut v, true)?;

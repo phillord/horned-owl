@@ -4,14 +4,12 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
+    input,
     naming::name,
-    parse_path_imports,
     summary::summarize,
 };
 use horned_owl::error::HornedError;
 use horned_owl::model::Build;
-
-use std::path::Path;
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -26,13 +24,13 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT-A")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
         .arg(
             Arg::with_name("INPUT-B")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(2),
         )
@@ -50,10 +48,12 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         .value_of("INPUT-B")
         .ok_or_else(|| HornedError::CommandError("A file name must be specified".to_string()))?;
 
-    let (ont_a, p_a, i_a) =
-        parse_path_imports(Path::new(input_a), config.clone(), imports(matches))?.decompose();
-    let (ont_b, p_b, i_b) =
-        parse_path_imports(Path::new(input_b), config, imports(matches))?.decompose();
+    let (ont_a, p_a, i_a) = input::open(input_a, &config)?
+        .parse(config.clone(), imports(matches))?
+        .decompose();
+    let (ont_b, p_b, i_b) = input::open(input_b, &config)?
+        .parse(config, imports(matches))?
+        .decompose();
 
     let summary_a = summarize(ont_a);
     let summary_b = summarize(ont_b);

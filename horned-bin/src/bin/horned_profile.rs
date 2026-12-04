@@ -4,7 +4,7 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
-    parse_path_imports,
+    input,
 };
 
 use horned_owl::error::HornedError;
@@ -12,7 +12,6 @@ use horned_owl::model::Build;
 use horned_profile::{Profile, ProfileReport, Violation};
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -27,7 +26,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
@@ -50,13 +49,10 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         .ok_or_else(horned_bin::error::error_missing_input)?;
 
     let b = Build::new();
-    let o = parse_path_imports(
-        Path::new(input),
-        parser_config(matches, &b),
-        imports(matches),
-    )?
-    .decompose()
-    .0;
+    let o = input::open(input, &parser_config(matches, &b))?
+        .parse(parser_config(matches, &b), imports(matches))?
+        .decompose()
+        .0;
 
     let profiles = match matches.value_of("profile").unwrap_or("all") {
         "all" => vec![Profile::OWL2DL, Profile::EL, Profile::QL, Profile::RL],

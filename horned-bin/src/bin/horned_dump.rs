@@ -4,12 +4,12 @@ use clap::ArgMatches;
 
 use horned_bin::{
     config::{imports, parser_config},
-    parse_path_imports,
+    input,
 };
 
 use horned_owl::{error::HornedError, model::Build, ontology::set::SetOntology};
 
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 #[allow(dead_code)]
 fn main() -> Result<(), HornedError> {
@@ -24,7 +24,7 @@ pub(crate) fn app(name: &str) -> App<'static> {
         .author("Phillip Lord")
         .arg(
             Arg::with_name("INPUT")
-                .help("Sets the input file to use")
+                .help("Sets the input file or IRI to use")
                 .required(true)
                 .index(1),
         )
@@ -37,11 +37,8 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         .ok_or_else(|| HornedError::CommandError("A file name must be specified".to_string()))?;
 
     let b = Build::new();
-    let r = parse_path_imports(
-        Path::new(input),
-        parser_config(matches, &b),
-        imports(matches),
-    )?;
+    let r = input::open(input, &parser_config(matches, &b))?
+        .parse(parser_config(matches, &b), imports(matches))?;
 
     match r {
         horned_owl::io::ParserOutput::OFNParser(ont, map) => {
