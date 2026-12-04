@@ -22,7 +22,10 @@
 #   1. write the releases.md entry and bump README.md's install snippet
 #   2. set the new version in Cargo.toml, horned-bin/Cargo.toml,
 #      horned-macro/Cargo.toml and horned-profile/Cargo.toml, and update the
-#      matching requirements in [workspace.dependencies]
+#      matching requirements in [workspace.dependencies].  Keep horned-oml's
+#      horned-owl requirement a range; if the new version is outside it, raise
+#      the upper bound and publish horned-oml before horned-bin, or
+#      horned-bin's oml feature cannot use a single horned-owl
 #   3. commit, then fast-forward main from devel
 #
 # Setting the versions by hand is what keeps the four in step, and is not
