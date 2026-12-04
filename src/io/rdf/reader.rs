@@ -1583,8 +1583,12 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     }
 
     /// Retrieve a Vec of Atom or None.
-    fn retrieve_to_atom_seq(&mut self, bnodeid: &BNode<A>) -> Option<Vec<Atom<A>>> {
-        self.retrieve_to_seq(bnodeid, |slf, t| slf.atom.remove(t))
+    fn retrieve_to_atom_seq(&mut self, t: &Term<A>) -> Option<Vec<Atom<A>>> {
+        match t {
+            Term::BNode(id) => self.retrieve_to_seq(id, |slf, t| slf.atom.remove(t)),
+            Term::Iri(iri) if **iri == **VRDF::Nil => Some(vec![]),
+            _ => None,
+        }
     }
 
     /// Retrieve a Vec of Dargument or None.
@@ -3224,13 +3228,13 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             let rule: Result<_, HornedError> = match structural.as_slice() {
                 [
                     [_, Term::RDF(VRDF::Type), Term::SWRL(VSWRL::Imp)],
-                    [_, Term::SWRL(VSWRL::Body), Term::BNode(body_bn)],
-                    [_, Term::SWRL(VSWRL::Head), Term::BNode(head_bn)],
+                    [_, Term::SWRL(VSWRL::Body), body],
+                    [_, Term::SWRL(VSWRL::Head), head],
                 ] => {
                     ok_some! {
                         Rule {
-                            head: self.retrieve_to_atom_seq(head_bn)?,
-                            body: self.retrieve_to_atom_seq(body_bn)?,
+                            head: self.retrieve_to_atom_seq(head)?,
+                            body: self.retrieve_to_atom_seq(body)?,
                         }
                     }
                 }

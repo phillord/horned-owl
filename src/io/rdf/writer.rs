@@ -2009,19 +2009,34 @@ render! {
     Rule, self, f, ng, PTriple,
     {
         let bn = ng.bn();
-        let body_bn = render_vec_subject(&self.body, f, ng)?;
-        let head_bn = render_vec_subject(&self.head, f, ng)?;
+        // An empty atom list is rdf:nil, which takes no type triple.
+        let body_bn = if self.body.is_empty() {
+            None
+        } else {
+            Some(render_vec_subject(&self.body, f, ng)?)
+        };
+        let head_bn = if self.head.is_empty() {
+            None
+        } else {
+            Some(render_vec_subject(&self.head, f, ng)?)
+        };
 
         let r = triple!(f, bn.clone(), ng.nn(RDF::Type), ng.nn(SWRL::Imp));
 
-
-        triples_to_node!(
-            f,
-            bn.clone(), ng.nn(SWRL::Body), body_bn.clone(),
-            body_bn, ng.nn(RDF::Type), ng.nn(SWRL::AtomList),
-            bn.clone(), ng.nn(SWRL::Head), head_bn.clone(),
-            head_bn, ng.nn(RDF::Type), ng.nn(SWRL::AtomList)
-        );
+        for (pred, list) in [(SWRL::Body, body_bn), (SWRL::Head, head_bn)] {
+            match list {
+                Some(list) => {
+                    triples!(
+                        f,
+                        bn.clone(), ng.nn(pred), list.clone(),
+                        list, ng.nn(RDF::Type), ng.nn(SWRL::AtomList)
+                    );
+                }
+                None => {
+                    triples!(f, bn.clone(), ng.nn(pred), ng.nn(RDF::Nil));
+                }
+            }
+        }
 
         Ok(r)
     }
