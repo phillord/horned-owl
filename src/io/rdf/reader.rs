@@ -3068,8 +3068,12 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             match t.triple() {
                 // Catch anything about the ontology and assume it is
                 // an annotation. Some versions of the OWL API do not
-                // declare annotation properties for ontology annotations
-                [subject @ (Term::Iri(_) | Term::BNode(_)), _, _] if is_ontology(subject) => {
+                // declare annotation properties for ontology annotations.
+                // An rdf:type is not one: it types the ontology IRI, so is
+                // read like that of any other subject.
+                [subject @ (Term::Iri(_) | Term::BNode(_)), predicate, _]
+                    if is_ontology(subject) && *predicate != Term::RDF(VRDF::Type) =>
+                {
                     let sets = s.take_annotations(t.triple());
                     let annotation = s.annotation(t.triple())?;
                     let sets = match sets {
@@ -4608,5 +4612,64 @@ o:C rdf:type owl:Class .
             ont.iter()
                 .any(|ac| matches!(ac.component, Component::EquivalentClasses(_)))
         );
+    }
+
+    // Hand-written: the OWL API declares the class when it writes this.
+    #[rstest]
+    fn type_on_ontology_iri(#[values(false, true)] lax: bool) {
+        let ttl = r#"@prefix : <http://example.org/v#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://example.org/o> a owl:Ontology , :Vocabulary , owl:Thing ;
+  rdfs:comment "about the ontology" .
+[ a owl:Axiom ;
+  owl:annotatedSource <http://example.org/o> ;
+  owl:annotatedProperty rdf:type ;
+  owl:annotatedTarget :Vocabulary ;
+  rdfs:comment "about the type" ] .
+"#;
+        let (ont, incomplete) = read_ttl_incomplete(ttl, lax).unwrap();
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let ont: SetOntology<_> = ont.into();
+
+        let mut types: Vec<_> = ont
+            .iter()
+            .filter_map(|ac| match &ac.component {
+                Component::ClassAssertion(ClassAssertion {
+                    ce: ClassExpression::Class(c),
+                    i: Individual::Named(i),
+                }) if i.0.as_ref() == "http://example.org/o" => {
+                    Some((c.0.to_string(), ac.ann.len()))
+                }
+                _ => None,
+            })
+            .collect();
+        types.sort();
+        assert_eq!(
+            types,
+            [
+                ("http://example.org/v#Vocabulary".to_string(), 1),
+                ("http://www.w3.org/2002/07/owl#Thing".to_string(), 0)
+            ]
+        );
+        assert_eq!(
+            ont.iter()
+                .filter(|ac| matches!(ac.component, Component::OntologyAnnotation(_)))
+                .count(),
+            1
+        );
+    }
+
+    // rdfs:Class is not an OWL class expression, on the ontology IRI as
+    // elsewhere.
+    #[rstest]
+    fn rdfs_class_on_ontology_iri_is_unparsed(#[values(false, true)] lax: bool) {
+        let ttl = r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://example.org/o> a owl:Ontology , rdfs:Class .
+"#;
+        let (_, incomplete) = read_ttl_incomplete(ttl, lax).unwrap();
+        assert!(!incomplete.is_complete());
     }
 }
