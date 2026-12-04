@@ -1,0 +1,5 @@
+error: ofn!: invalid ontology: Validity Error: undefined prefix (line 1, column 28) at Byte Span: 27 to 31
+ --> tests/ui/ofn_undefined_prefix.rs:7:46
+  |
+7 |     let _onto: SetOntology<RcStr> = ofn!(&b, "Ontology(Declaration(Class(:Foo)))");
+  |                                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -3,9 +3,8 @@
 //!
 //! These are effectively deprecated: the readers in `horned_owl::io::{ofn,
 //! omn, obo}::reader` accept the same languages, are faster, and can stream.
-//! This crate is kept as a reference implementation, as the baseline the
-//! differential tests compare the main readers against, and for the
-//! compile-time syntax check in `horned-macro`.
+//! This crate is kept as a reference implementation, and as the baseline
+//! the differential tests compare the main readers against.
 
 pub mod obo;
 pub mod ofn;

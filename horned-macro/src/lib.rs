@@ -2,26 +2,25 @@
 //! directly in Rust source -- named after the file extension each
 //! format already uses elsewhere in this repo (`.omn`, `.ofn`).
 //!
-//! See `docs/horned-macro-plan.md` at the repository root for the design
-//! rationale. In short: each macro checks the embedded text against the
-//! real grammar at compile time (a genuine Rust compile error on a
-//! syntax mistake), then expands to a call into the corresponding
-//! `horned_owl::io::{omn,ofn}::reader::read` -- the same, already-tested
-//! runtime reader -- rather than re-implementing any of its semantics
-//! inside the macro.
+//! Each macro reads the embedded text at compile time with
+//! `horned_owl::io::{omn,ofn}::reader::read` (a genuine Rust compile error
+//! if the reader rejects it), then expands to a call into the same reader
+//! to construct the ontology at runtime.
 //!
 //! The document is a quoted string, not bare tokens. An earlier version
 //! of `omn!` took unquoted tokens instead (no string at all) -- see
-//! `docs/horned-macro-plan.md`'s "Unquoted tokens: tried and reverted"
-//! section for why that was abandoned: it could never accept a full
+//! `dev/doc/horned-macro-plan.md`'s "Unquoted tokens: tried and reverted"
+//! section in the horned-owl repository for why that was abandoned: it could never accept a full
 //! `<http://...>` IRI (Rust's lexer strips `//` as a comment before any
 //! macro sees tokens), which meant it wasn't actually accepting the
 //! real grammar, only a CURIE-only dialect of it. A quoted string has
 //! no such restriction -- the full grammar `read` already supports is
 //! available here, unrestricted.
 
-use horned_pest::ofn::{OwlFunctionalLexer, Rule as OfnRule};
-use horned_pest::omn::{ManchesterLexer, Rule as OmnRule};
+use horned_owl::error::HornedError;
+use horned_owl::io::ParserConfiguration;
+use horned_owl::model::Build;
+use horned_owl::ontology::set::SetOntology;
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
@@ -41,20 +40,18 @@ impl Parse for MacroInput {
     }
 }
 
-/// Shared expansion for `omn!`/`ofn!`: run the grammar's own
-/// pure-syntax check against the text, and on success emit a call into
-/// the real runtime reader.
+/// Shared expansion for `omn!`/`ofn!`: read the text at compile time, and
+/// on success emit a call into the same reader.
 fn expand(
     input: TokenStream,
     label: &str,
-    check: impl Fn(&str) -> Result<(), String>,
+    check: impl Fn(&str) -> Result<(), HornedError>,
     reader_call: proc_macro2::TokenStream,
 ) -> TokenStream {
     let MacroInput { build, text } = parse_macro_input!(input as MacroInput);
-    let source_text = text.value();
 
-    if let Err(e) = check(source_text.trim()) {
-        let message = format!("{label}!: invalid syntax: {e}");
+    if let Err(e) = check(&text.value()) {
+        let message = format!("{label}!: invalid ontology: {e}");
         return syn::Error::new(text.span(), message)
             .to_compile_error()
             .into();
@@ -67,11 +64,10 @@ fn expand(
         ) {
             ::std::result::Result::Ok((onto, _prefixes)) => onto,
             ::std::result::Result::Err(e) => panic!(
-                "horned-macro: `{}!` passed its compile-time syntax check but failed at \
-                 runtime construction ({{e}}); this means the text is syntactically valid \
-                 but was semantically rejected -- see docs/horned-macro-plan.md in the \
-                 horned-owl repository",
+                "horned-macro: `{}!` passed its compile-time check but failed at \
+                 runtime construction: {}",
                 #label,
+                e,
             ),
         }
     };
@@ -96,20 +92,22 @@ fn expand(
 /// ");
 /// ```
 ///
-/// A syntax mistake in the embedded text is a compile error at the
-/// macro invocation site. See `docs/horned-macro-plan.md` for why
-/// *semantic* errors (rare -- e.g. a `HasKey:` data/object key
-/// ambiguity) are not caught until runtime, where they surface as a
-/// panic from this macro's expansion rather than a compile error.
+/// Text which the reader rejects, whether for a syntax mistake or for
+/// something like an undeclared prefix, is a compile error at the macro
+/// invocation site. Line and column numbers in the message count from the
+/// start of the string.
 #[proc_macro]
 pub fn omn(input: TokenStream) -> TokenStream {
     expand(
         input,
         "omn",
         |text| {
-            ManchesterLexer::lex(OmnRule::ManchesterDocument, text)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            let build = Build::new_rc();
+            horned_owl::io::omn::reader::read::<_, _, SetOntology<_>, _>(
+                text.as_bytes(),
+                ParserConfiguration::new(&build),
+            )
+            .map(|_| ())
         },
         quote! { ::horned_owl::io::omn::reader::read },
     )
@@ -135,19 +133,22 @@ pub fn omn(input: TokenStream) -> TokenStream {
 /// ");
 /// ```
 ///
-/// A syntax mistake in the embedded text is a compile error at the
-/// macro invocation site. See `docs/horned-macro-plan.md` for why
-/// *semantic* errors are not caught until runtime, where they surface
-/// as a panic from this macro's expansion rather than a compile error.
+/// Text which the reader rejects, whether for a syntax mistake or for
+/// something like an undeclared prefix, is a compile error at the macro
+/// invocation site. Line and column numbers in the message count from the
+/// start of the string.
 #[proc_macro]
 pub fn ofn(input: TokenStream) -> TokenStream {
     expand(
         input,
         "ofn",
         |text| {
-            OwlFunctionalLexer::lex(OfnRule::OntologyDocument, text)
-                .map(|_| ())
-                .map_err(|e| e.to_string())
+            let build = Build::new_rc();
+            horned_owl::io::ofn::reader::read::<_, _, SetOntology<_>, _>(
+                &mut text.as_bytes(),
+                ParserConfiguration::new(&build),
+            )
+            .map(|_| ())
         },
         quote! { ::horned_owl::io::ofn::reader::read },
     )

@@ -8,8 +8,8 @@ The original [pest](https://pest.rs)-based readers for OWL Functional Syntax
 `horned_owl::io::{ofn, omn, obo}::reader` accept the same languages, are
 faster, and can stream; use those. What remains here is the reference
 implementation: the differential tests in `tests/` check that the main
-readers accept and build exactly what these do, `horned-corpus` uses it as a
-baseline, and `horned-macro` uses its grammar for compile-time syntax checks.
+readers accept and build exactly what these do, and `horned-corpus` uses it as a
+baseline.
 
 Each module has a `read` function with the same signature as the matching
 `horned-owl` reader.

@@ -7,8 +7,7 @@
 # Releases horned-owl, horned-bin, horned-macro and horned-profile, which
 # share a version.  horned-pest, horned-oml, horned-pretty-rdf and
 # horned-catalog have their own versions.  horned-pest and horned-oml
-# depend on horned-owl and horned-macro depends on horned-pest, so a
-# major horned-owl release names horned-pest and horned-oml too, and
+# depend on horned-owl, so a major horned-owl release names them too, and
 # smart-release publishes them in dependency order.  horned-pretty-rdf and
 # horned-catalog are released as and when they change:
 #
