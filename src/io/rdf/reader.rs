@@ -622,6 +622,10 @@ pub struct OntologyParser<
     // properties. Empty unless lax.
     object_evidence: HashSet<IRI<A>>,
     data_evidence: HashSet<IRI<A>>,
+    // Properties that anything at all shows to be object properties,
+    // whether or not it decides how other uses are read. Empty unless
+    // lax.
+    object_use: HashSet<IRI<A>>,
     // AA is otherwise unreferenced
     p: PhantomData<AA>,
 }
@@ -651,6 +655,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             ontology_bnode: None,
             object_evidence: d!(),
             data_evidence: d!(),
+            object_use: d!(),
             p: d!(),
         }
     }
@@ -1951,9 +1956,11 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     }
 
     /// The properties that a restriction uses with a data range or a
-    /// literal value.
-    fn data_restriction_properties<'a>(
+    /// literal value if `data`, or with a class expression or an
+    /// individual otherwise.
+    fn restriction_properties<'a>(
         &'a self,
+        data: bool,
         ic: &'a [&DeclarationMappedIndex<A, AA>],
     ) -> impl Iterator<Item = IRI<A>> + 'a {
         self.bnode.values().filter_map(move |v| {
@@ -1966,10 +1973,16 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 .iter()
                 .any(|t| match t {
                     [_, Term::OWL(VOWL::SomeValuesFrom | VOWL::AllValuesFrom), filler] => {
-                        self.filler_is_data(filler, ic) == Some(true)
+                        match filler {
+                            // An anonymous class expression, not yet built.
+                            Term::BNode(id) if self.bnode.contains_key(id) => !data,
+                            _ => self.filler_is_data(filler, ic) == Some(data),
+                        }
                     }
                     [_, Term::OWL(VOWL::HasValue), Term::Literal(_)]
-                    | [_, Term::OWL(VOWL::OnDataRange), _] => true,
+                    | [_, Term::OWL(VOWL::OnDataRange), _] => data,
+                    [_, Term::OWL(VOWL::HasValue), Term::Iri(_)]
+                    | [_, Term::OWL(VOWL::HasSelf | VOWL::OnClass), _] => !data,
                     _ => false,
                 })
                 .then(|| property.clone())
@@ -2318,7 +2331,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         if !self.config.lax {
             return (object, data);
         }
-        data.extend(self.data_restriction_properties(ic));
+        data.extend(self.restriction_properties(true, ic));
         let mut sub_of: Vec<(IRI<A>, IRI<A>)> = vec![];
         for t in &self.simple {
             match t.triple() {
@@ -2388,6 +2401,93 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         object.retain(|i| !self.is_declared_property(i, ic));
         data.retain(|i| !self.is_declared_property(i, ic));
         (object, data)
+    }
+
+    /// Every property that something shows to be an object property:
+    /// `object_evidence`, and the uses that only show the kind of the
+    /// property where they are.
+    ///
+    /// Must follow `property_kind_evidence` and precede
+    /// `class_expressions`.
+    fn any_object_evidence(&self, ic: &[&DeclarationMappedIndex<A, AA>]) -> HashSet<IRI<A>> {
+        if !self.config.lax {
+            return HashSet::new();
+        }
+        let mut evidence: HashSet<IRI<A>> = self
+            .object_evidence
+            .iter()
+            .cloned()
+            .chain(self.restriction_properties(false, ic))
+            .collect();
+        // Anonymous inverses.
+        evidence.extend(
+            self.object_property_expression
+                .values()
+                .filter_map(|ope| match ope {
+                    ObjectPropertyExpression::InverseObjectProperty(op) => Some(op.0.clone()),
+                    _ => None,
+                }),
+        );
+        // Negative property assertions.
+        evidence.extend(self.bnode.values().filter_map(|v| {
+            let triples = v.as_slice();
+            triples
+                .iter()
+                .any(|t| matches!(t[1], Term::OWL(VOWL::TargetIndividual)))
+                .then(|| {
+                    triples.iter().find_map(|t| match t {
+                        [_, Term::OWL(VOWL::AssertionProperty), Term::Iri(p)] => Some(p.clone()),
+                        _ => None,
+                    })
+                })?
+        }));
+        let mut related: Vec<(&IRI<A>, &IRI<A>)> = vec![];
+        for t in &self.simple {
+            match t.triple() {
+                [_, Term::OWL(VOWL::PropertyChainAxiom), Term::BNode(id)] => {
+                    for member in self.bnode_seq.get(id).into_iter().flatten() {
+                        if let Term::Iri(p) = member {
+                            evidence.insert(p.clone());
+                        }
+                    }
+                }
+                // A range that is an anonymous class expression.
+                [Term::Iri(p), Term::RDFS(VRDFS::Range), range] => {
+                    let is_class = match range {
+                        Term::OWL(VOWL::Thing | VOWL::Nothing) => true,
+                        Term::BNode(id) => self.bnode.contains_key(id),
+                        _ => false,
+                    };
+                    if is_class {
+                        evidence.insert(p.clone());
+                    }
+                }
+                [
+                    Term::Iri(p),
+                    Term::RDFS(VRDFS::SubPropertyOf)
+                    | Term::OWL(VOWL::EquivalentProperty | VOWL::PropertyDisjointWith),
+                    Term::Iri(q),
+                ] => related.push((p, q)),
+                _ => {}
+            }
+        }
+        // Related properties share a kind.
+        loop {
+            let mut changed = false;
+            for &(p, q) in &related {
+                for (a, b) in [(p, q), (q, p)] {
+                    if evidence.contains(a)
+                        || self.iri_is_kind(a, NamedOWLEntityKind::ObjectProperty, ic)
+                    {
+                        changed |= evidence.insert(b.clone());
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        evidence
     }
 
     fn axioms(&mut self, ic: &[&DeclarationMappedIndex<A, AA>]) -> Result<(), HornedError> {
@@ -2648,6 +2748,15 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     ok_some! {
                         TransitiveObjectProperty(self.retrieve_to_ope(pr)?).into()
                     }
+                }
+                // Left unparsed rather than guessed to be an object property.
+                [Term::Iri(p), Term::RDF(VRDF::Type), Term::OWL(VOWL::FunctionalProperty)]
+                    if self.config.lax
+                        && !self.is_declared_property(p, ic)
+                        && !self.object_use.contains(p)
+                        && !self.data_evidence.contains(p) =>
+                {
+                    Ok(None)
                 }
                 [pr, Term::RDF(VRDF::Type), Term::OWL(VOWL::FunctionalProperty)] //:
                    =>
@@ -3362,6 +3471,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         self.object_property_expressions();
 
         (self.object_evidence, self.data_evidence) = self.property_kind_evidence(ic);
+        self.object_use = self.any_object_evidence(ic);
 
         // Table 13: Parsing of Class Expressions
         self.class_expressions(ic)?;
@@ -4748,6 +4858,72 @@ o:C rdf:type owl:Class .
         assert!(complete, "{components:?}");
         assert!(
             components.iter().any(|c| c.kind() == kind),
+            "{components:?}"
+        );
+    }
+
+    #[rstest]
+    fn functional_property_without_kind_evidence_is_unparsed(
+        #[values(
+            "",
+            ":p a <http://www.w3.org/1999/02/22-rdf-syntax-ns#Property> .",
+            ":p rdfs:domain :C .",
+            ":a :p \"x\" .",
+            ":a :p :b .",
+            ":p rdfs:subPropertyOf :q .",
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:maxCardinality \"1\"^^xsd:nonNegativeInteger ] .",
+            "[ a owl:NegativePropertyAssertion ; owl:sourceIndividual :a ;
+               owl:assertionProperty :p ; owl:targetValue \"x\" ] .",
+            ":q a owl:DatatypeProperty . :p owl:equivalentProperty :q ."
+        )]
+        usage: &str,
+        #[values(false, true)] lax: bool,
+    ) {
+        let ttl = format!(":p a owl:FunctionalProperty . {usage}");
+        let (components, complete) = read_undeclared(&ttl, lax);
+        assert!(!complete);
+        assert!(
+            !components.iter().any(|c| matches!(
+                c,
+                Component::FunctionalObjectProperty(_) | Component::FunctionalDataProperty(_)
+            )),
+            "{components:?}"
+        );
+    }
+
+    #[rstest]
+    fn lax_reads_functional_property_by_other_evidence(
+        #[values(
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:someValuesFrom :D ] .",
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:allValuesFrom [ a owl:Class ; owl:unionOf (:C :D) ] ] .",
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; owl:hasValue :a ] .",
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ;
+               owl:hasSelf true ] .",
+            ":C rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; owl:onClass :D ;
+               owl:maxQualifiedCardinality \"1\"^^xsd:nonNegativeInteger ] .",
+            ":C rdfs:subClassOf [ a owl:Restriction ;
+               owl:onProperty [ owl:inverseOf :p ] ; owl:someValuesFrom :D ] .",
+            ":p rdfs:range [ a owl:Class ; owl:unionOf (:C :D) ] .",
+            ":p rdfs:range owl:Thing .",
+            ":p owl:inverseOf :q .",
+            ":q owl:propertyChainAxiom (:p :r) .",
+            "[ a owl:NegativePropertyAssertion ; owl:sourceIndividual :a ;
+               owl:assertionProperty :p ; owl:targetIndividual :b ] .",
+            ":q a owl:ObjectProperty . :p rdfs:subPropertyOf :q .",
+            ":q a owl:ObjectProperty . :p owl:equivalentProperty :q .",
+            ":q a owl:ObjectProperty . :q owl:propertyDisjointWith :p ."
+        )]
+        usage: &str,
+    ) {
+        let ttl = format!(":p a owl:FunctionalProperty . {usage}");
+        let (components, _) = read_undeclared(&ttl, true);
+        assert!(
+            components
+                .iter()
+                .any(|c| c.kind() == ComponentKind::FunctionalObjectProperty),
             "{components:?}"
         );
     }
