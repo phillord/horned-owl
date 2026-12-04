@@ -1454,9 +1454,9 @@ impl<'a> Syntax<'a> {
             }
             "rule" => {
                 let (r, ann) = self.opt_annotations(r);
-                let (r, body) = self.atom_list(r)?;
+                let (r, body) = self.opt_atom_list(r);
                 let (r, _) = self.punct(r, "->")?;
-                let (r, head) = self.atom_list(r)?;
+                let (r, head) = self.opt_atom_list(r);
                 Some((r, Unit::Rule(Box::new(RuleFrame { ann, body, head }))))
             }
             "equivalentclasses" => self.misc(r, MiscKind::EquivalentClasses, Bk::Descs),
@@ -1517,6 +1517,25 @@ impl<'a> Syntax<'a> {
 
     fn atom_list(&self, i: &'a str) -> Res<'a, Vec<SynAtom<'a>>> {
         self.plain_list(i, Self::atom)
+    }
+
+    /// A rule's body or head, either of which may be empty.
+    fn opt_atom_list(&self, i: &'a str) -> (&'a str, Vec<SynAtom<'a>>) {
+        self.atom_list(i).unwrap_or((i, Vec::new()))
+    }
+
+    /// Does `i` start an atom whose predicate is a name that begins like a
+    /// unit keyword, such as `class:A(`? `None` if `i` ends too soon to tell.
+    pub fn keyword_named_atom(i: &str) -> Option<bool> {
+        let name = i.find(|c: char| c.is_whitespace() || c == '(')?;
+        let glued = i[..name]
+            .split_once(':')
+            .is_some_and(|(_, l)| !l.is_empty());
+        let rest = sp(&i[name..]);
+        if glued && rest.is_empty() {
+            return None;
+        }
+        Some(glued && rest.starts_with('('))
     }
 
     fn arg(&self, i: &'a str) -> Res<'a, Arg<'a>> {

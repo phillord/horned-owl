@@ -323,6 +323,21 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
             }
             match unit {
                 Some((rest, unit)) if sp(rest).is_empty() => {
+                    // A rule with an empty head ends at `->`, but what looks
+                    // like the next unit may be the first atom of its head.
+                    if let Unit::Rule(r) = &unit
+                        && r.head.is_empty()
+                        && !last
+                    {
+                        match Syntax::keyword_named_atom(&text[end..]) {
+                            None if !eof => return Step::NeedMore,
+                            Some(true) => {
+                                from = end + 1;
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     return self.convert_unit(start, end, slice, unit, build);
                 }
                 result => {

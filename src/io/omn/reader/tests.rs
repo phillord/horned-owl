@@ -361,3 +361,36 @@ fn nesting_is_limited(#[values("not", "some", "data", "annotation")] kind: &str)
     let e = nom_read_on_small_stack(nested_frame(kind, 100_000)).unwrap_err();
     assert!(e.contains("nested more than"), "{e}");
 }
+
+fn rule_lengths(doc: &str, chunk: usize) -> Vec<(usize, usize)> {
+    stream_all(doc, chunk)
+        .into_iter()
+        .filter_map(|i| match i {
+            StreamComponent::Component(AnnotatedComponent {
+                component: crate::model::Component::Rule(r),
+                ..
+            }) => Some((r.body.len(), r.head.len())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Either atom list of a rule may be empty. The last case has a head atom
+/// whose prefix looks like a frame keyword.
+#[rstest]
+fn rule_atom_lists(
+    #[values(
+        ("class:C(?<http://e.com/x>) ->", (1, 0)),
+        ("-> class:C(?<http://e.com/x>)", (0, 1)),
+        ("->", (0, 0)),
+        ("-> # nothing", (0, 0)),
+        ("-> class:C(?<http://e.com/x>)\nRule: ->\nClass: <http://e.com/D>", (0, 1)),
+        ("class:C(?<http://e.com/x>) -> class:C(?<http://e.com/x>)", (1, 1))
+    )]
+    case: (&str, (usize, usize)),
+    #[values(1, 1 << 20)] chunk: usize,
+) {
+    let (rule, lengths) = case;
+    let doc = format!("Prefix: class: <http://e.com/>\nOntology: <http://e.com/o>\nRule: {rule}\n");
+    assert_eq!(rule_lengths(&doc, chunk).first(), Some(&lengths));
+}
