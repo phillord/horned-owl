@@ -1541,6 +1541,22 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         self.retrieve_to_seq(bnodeid, |slf, t| slf.retrieve_to_ce(t))
     }
 
+    /// Retrieve a Vec of ObjectPropertyExpression, or None, leaving the
+    /// sequence in place to be reported as unparsed.
+    fn retrieve_to_ope_seq(
+        &mut self,
+        bnodeid: &BNode<A>,
+    ) -> Option<Vec<ObjectPropertyExpression<A>>> {
+        if !self.bnode_seq.get(bnodeid)?.iter().all(|t| match t {
+            Term::BNode(id) => self.object_property_expression.contains_key(id),
+            _ => self.convert_to_iri(t).is_some(),
+        }) {
+            return None;
+        }
+
+        self.retrieve_to_seq(bnodeid, |slf, t| slf.retrieve_to_ope(t))
+    }
+
     /// Retrieve a Vec of Individual or None.
     fn retrieve_to_ni_seq(&mut self, bnodeid: &BNode<A>) -> Option<Vec<Individual<A>>> {
         self.retrieve_to_seq(bnodeid, |slf, t| slf.convert_to_iri(t).map(Into::into))
@@ -2880,11 +2896,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     ok_some! {
                         SubObjectPropertyOf {
                             sub: SubObjectPropertyExpression::ObjectPropertyChain(
-                                self.bnode_seq
-                                    .remove(id)?
-                                    .iter()
-                                    .map(|t| self.retrieve_to_ope(t).unwrap())
-                                    .collect()
+                                self.retrieve_to_ope_seq(id)?
                             ),
                             sup: ObjectProperty(pr.clone()).into(),
                         }.into()
@@ -4279,6 +4291,41 @@ mod test {
         .unwrap_err();
 
         assert!(matches! {err, HornedError::ValidityError(_,_)})
+    }
+
+    /// A property chain member that is not a property leaves the chain
+    /// unparsed rather than panicking.
+    #[test]
+    fn property_chain_with_non_property_is_incomplete() {
+        for member in ["\"x\"", "[]", "[ a owl:Class ]"] {
+            let ttl = format!(
+                r#"@prefix : <http://example.org/c#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+<http://example.org/c> a owl:Ontology .
+:p a owl:ObjectProperty .
+:q a owl:ObjectProperty .
+:p owl:propertyChainAxiom ( :q {member} ) .
+"#
+            );
+            for lax in [false, true] {
+                let (ont, incomplete) = read_ttl_incomplete(&ttl, lax).unwrap();
+                let ont: SetOntology<RcStr> = ont.into();
+
+                assert!(
+                    !ont.iter()
+                        .any(|c| matches!(c.component, Component::SubObjectPropertyOf(_))),
+                    "{member} lax={lax}"
+                );
+                assert_eq!(incomplete.bnode_seq.len(), 1, "{member} lax={lax}");
+                assert!(
+                    incomplete
+                        .simple
+                        .iter()
+                        .any(|t| t.triple()[1] == Term::OWL(VOWL::PropertyChainAxiom)),
+                    "{member} lax={lax}"
+                );
+            }
+        }
     }
 
     #[test]
