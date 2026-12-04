@@ -257,6 +257,32 @@ mod writing {
         assert!(errors > 0);
     }
 
+    /// A chunk that fills in the middle of an entity's components is extended,
+    /// so its stanza keeps its `namespace:` and the `xref:` that names it.
+    #[rstest]
+    #[case(
+        "ontology: t\ndefault-namespace: d\n\n[Term]\nid: T:0\n\n\
+         [Term]\nid: T:1\nname: a\nnamespace: other\n"
+    )]
+    #[case(
+        "ontology: t\n\n[Term]\nid: T:0\n\n\
+         [Typedef]\nid: part_of\nname: part of\nxref: BFO:0000050\n"
+    )]
+    fn entity_across_a_chunk_boundary_is_not_split(#[case] doc: &str) {
+        let (expected, _) = nom_read(doc).unwrap();
+        let input = std::io::BufReader::new(doc.as_bytes());
+        let items: Vec<_> = super::super::Reader::<RcStr, _, _>::new(input, Default::default())
+            .map(Result::unwrap)
+            .collect();
+        for chunk in 3..=8 {
+            let items = items.clone().into_iter().map(Ok);
+            let out = crate::io::obo::write_stream_chunked(Vec::new(), items, chunk).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let (got, _) = nom_read(&text).unwrap();
+            pretty_assertions::assert_eq!(expected, got, "chunk {chunk}:\n{text}");
+        }
+    }
+
     /// With no late header line, both modes give the same document.
     #[rstest]
     fn fail_fast_and_spool_agree(#[files("src/ont/owl-obo/*.obo")] resource: PathBuf) {

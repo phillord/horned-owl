@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use curie::PrefixMapping;
 
 use crate::error::HornedError;
-use crate::io::{StreamComponent, StreamOntology};
+use crate::io::{StreamComponent, StreamOntology, chunk_is_full, subject_iri};
 use crate::model::{
     AnnotatedComponent, AnnotationValue, ClassExpression as CE, Component, ForIRI, Individual,
     Literal, ObjectPropertyExpression as OPE, Ontology,
@@ -521,9 +521,14 @@ impl Default for OBOStreamWriterConfiguration {
 /// `oboInOwl:id` must come no later than its other components, as the
 /// OBO readers give them. The rest are written `DEFAULT_CHUNK` at a time,
 /// each chunk as stanzas sorted by kind and id, so an entity described in
-/// more than one chunk gets more than one stanza. Each is the same entity,
-/// so the document reads back as the same ontology, but it is longer than
-/// the output of [`write`].
+/// more than one chunk gets more than one stanza, and the document is longer
+/// than the output of [`write`].
+///
+/// Give each entity's components together. A chunk then does not end within
+/// them unless that would take it past twice `DEFAULT_CHUNK`. Stanzas split
+/// otherwise are read separately: one with no `namespace:` gets the default
+/// namespace, and a `[Typedef]` id relying on an `xref:` in a later chunk is
+/// not used.
 ///
 /// The header ends where the first stanza starts, and what goes in it,
 /// including `owl-axioms:` for components with no OBO form, may arrive in
@@ -636,12 +641,13 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, W: Write>(
                         ));
                     }
                 } else {
+                    let last = held.last().and_then(|h| subject_iri(&h.component));
+                    if in_stanzas && chunk_is_full(held.len(), chunk, last, &ac.component) {
+                        flush_held(&mut write, &mapping, &mut state, &mut held)?;
+                    }
                     in_stanzas = true;
                 }
                 held.push(ac.clone());
-                if in_stanzas && held.len() >= chunk {
-                    flush_held(&mut write, &mapping, &mut state, &mut held)?;
-                }
             }
         }
     }

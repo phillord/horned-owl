@@ -207,6 +207,61 @@ mod writing {
         });
         assert_stream_matches_batch(o);
     }
+
+    /// Components of an annotated class that reach the writer in later chunks
+    /// must not declare it again without the annotations.
+    #[rstest]
+    fn annotated_class_split_across_chunks(#[values(true, false)] adjacent: bool) {
+        use crate::model::*;
+        let b = Build::new_rc();
+        let ann = |v: &str| Annotation {
+            ap: b.annotation_property("http://ex/q"),
+            av: Literal::Simple {
+                literal: v.to_string(),
+            }
+            .into(),
+            ann: Default::default(),
+        };
+        let a = b.class("http://ex/A");
+        let sub = |sup: &str| -> AnnotatedComponent<RcStr> {
+            SubClassOf {
+                sub: a.clone().into(),
+                sup: b.class(sup).into(),
+            }
+            .into()
+        };
+        let other: AnnotatedComponent<RcStr> = DeclareClass(b.class("http://ex/Z")).into();
+        let declaration = AnnotatedComponent {
+            component: DeclareClass(a.clone()).into(),
+            ann: [ann("d")].into_iter().collect(),
+        };
+        let label: AnnotatedComponent<RcStr> = AnnotationAssertion {
+            subject: a.0.clone().into(),
+            ann: ann("v"),
+        }
+        .into();
+        let comps = if adjacent {
+            vec![other, declaration, label, sub("http://ex/B"), sub("http://ex/C")]
+        } else {
+            vec![
+                declaration,
+                other,
+                label,
+                DeclareClass(b.class("http://ex/Y")).into(),
+                sub("http://ex/B"),
+            ]
+        };
+        let expected: SetOntology<RcStr> = comps.iter().cloned().collect();
+        for chunk in [1, 2] {
+            let items = comps
+                .iter()
+                .map(|c| Ok(StreamComponent::Component(std::rc::Rc::new(c.clone()))));
+            let out = crate::io::omn::write_stream_chunked(Vec::new(), items, chunk).unwrap();
+            let text = String::from_utf8(out).unwrap();
+            let (got, _): (SetOntology<RcStr>, _) = nom_read(&text).unwrap();
+            pretty_assertions::assert_eq!(expected, got, "chunk {chunk}:\n{text}");
+        }
+    }
 }
 
 mod predefined_prefixes {

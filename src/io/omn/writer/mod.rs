@@ -4,7 +4,7 @@ use std::io::Write;
 use curie::PrefixMapping;
 
 use crate::error::HornedError;
-use crate::io::{StreamComponent, StreamOntology};
+use crate::io::{StreamComponent, StreamOntology, chunk_is_full, subject_iri};
 use crate::model::AnnotatedComponent;
 use crate::model::Annotation;
 use crate::model::AnnotationSubject;
@@ -110,7 +110,7 @@ pub fn write<A: ForIRI, AA: ForIndex<A>, W: Write>(
     header.write(&mut write, mapping)?;
 
     let mut general = Vec::new();
-    write_frames(&mut write, ont, mapping, &HashMap::new(), &mut general)?;
+    write_frames(&mut write, ont, mapping, &Known::default(), &mut general)?;
     write_general(&mut write, &general)?;
     Ok(write)
 }
@@ -127,9 +127,14 @@ pub const DEFAULT_CHUNK: usize = 10_000;
 /// described in more than one chunk gets more than one frame. A frame is
 /// the same entity wherever it appears, so the document reads back as the
 /// same ontology, but it is longer than the output of [`write`], which
-/// groups everything. Entity annotations of an entity declared in an earlier
-/// chunk get a frame of their own. Components with no Manchester form are
-/// kept until the end for the trailing `# General axioms` block.
+/// groups everything. A chunk does not end within consecutive components of
+/// one entity unless that would take it past twice `DEFAULT_CHUNK`. Entity
+/// annotations of an entity declared in an earlier chunk get a frame of
+/// their own. A later frame of a class repeats the annotations of its
+/// declaration; give an annotated declaration before the class's other
+/// components, or reading adds an unannotated one. Components with no
+/// Manchester form are kept until the end for the trailing
+/// `# General axioms` block.
 pub fn write_stream<A: ForIRI, AA: ForIndex<A>, W: Write>(
     write: W,
     components: impl StreamOntology<A, AA>,
@@ -147,10 +152,11 @@ pub fn write_stream_chunked<A: ForIRI, AA: ForIndex<A>, W: Write>(
     let mut header = Header::default();
     let mut header_written = false;
     let mut started = false;
-    let mut known = KnownKinds::new();
+    let mut known = Known::default();
     let mut general = Vec::new();
     let mut held: ComponentMappedOntology<A, AA> = ComponentMappedOntology::default();
     let mut count = 0;
+    let mut last = None;
 
     for item in components {
         match item? {
@@ -189,14 +195,15 @@ pub fn write_stream_chunked<A: ForIRI, AA: ForIndex<A>, W: Write>(
                     header_written = true;
                 }
                 started = true;
-                note_declaration(&mut known, ac);
-                held.insert(ac.clone());
-                count += 1;
-                if count >= chunk {
+                if chunk_is_full(count, chunk, last.as_ref(), &ac.component) {
                     write_frames(&mut write, &held, &mapping, &known, &mut general)?;
                     held = ComponentMappedOntology::default();
                     count = 0;
                 }
+                note_declaration(&mut known, ac, &mapping);
+                last = subject_iri(&ac.component).cloned();
+                held.insert(ac.clone());
+                count += 1;
             }
         }
     }
@@ -210,12 +217,22 @@ pub fn write_stream_chunked<A: ForIRI, AA: ForIndex<A>, W: Write>(
     Ok(write)
 }
 
-/// Remember the kind of the entity a declaration declares.
+/// Remember what a declaration says about its entity.
 ///
-/// An annotated declaration is written to the general block, not as a frame,
-/// so it does not make the entity known.
-fn note_declaration<A: ForIRI>(known: &mut KnownKinds, ac: &AnnotatedComponent<A>) {
+/// Only a class frame has syntax for an annotated declaration. Other annotated
+/// declarations are written to the general block, so do not make the entity
+/// known.
+fn note_declaration<A: ForIRI>(
+    known: &mut Known,
+    ac: &AnnotatedComponent<A>,
+    mapping: &PrefixMapping,
+) {
     if !ac.ann.is_empty() {
+        if let Component::DeclareClass(d) = &ac.component {
+            known
+                .class_annotations
+                .insert(d.0.0.as_ref().to_string(), ann_prefix(&ac.ann, mapping));
+        }
         return;
     }
     let (kind, iri) = match &ac.component {
@@ -227,7 +244,23 @@ fn note_declaration<A: ForIRI>(known: &mut KnownKinds, ac: &AnnotatedComponent<A
         Component::DeclareDatatype(d) => (FrameKind::Datatype, d.0.0.as_ref()),
         _ => return,
     };
-    known.entry(iri.to_string()).or_insert(kind);
+    known.kinds.entry(iri.to_string()).or_insert(kind);
+}
+
+/// An `Annotations: <entries> ` prefix for a clause or frame subject, empty
+/// if there are no annotations.
+fn ann_prefix<A: ForIRI>(
+    ann: &std::collections::BTreeSet<Annotation<A>>,
+    pm: &PrefixMapping,
+) -> String {
+    if ann.is_empty() {
+        return String::new();
+    }
+    let entries: Vec<String> = ann
+        .iter()
+        .map(|a| as_manchester::annotation_to_manchester(a, pm))
+        .collect();
+    format!("Annotations: {} ", entries.join(", "))
 }
 
 fn write_prefix<W: Write>(write: &mut W, name: &str, value: &str) -> Result<(), HornedError> {
@@ -310,10 +343,16 @@ impl<A: ForIRI> Header<A> {
     }
 }
 
-/// The kinds of the entities declared so far, by IRI. A streaming writer
-/// keeps these to give an entity annotation a frame even when the entity's
-/// declaration was written in an earlier chunk.
-type KnownKinds = HashMap<String, FrameKind>;
+/// What a streaming writer keeps of the declarations written so far, by IRI.
+#[derive(Default)]
+struct Known {
+    /// The kinds of the entities, to give an entity annotation a frame when
+    /// the declaration was written in an earlier chunk.
+    kinds: HashMap<String, FrameKind>,
+    /// The `Annotations:` prefix of each annotated class declaration. A class
+    /// frame without it reads back as a second, unannotated declaration.
+    class_annotations: HashMap<String, String>,
+}
 
 fn frame_keyword(fk: &FrameKind) -> &'static str {
     match fk {
@@ -345,7 +384,7 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
     write: &mut W,
     ont: &ComponentMappedOntology<A, AA>,
     mapping: &PrefixMapping,
-    known: &KnownKinds,
+    known: &Known,
     general: &mut Vec<String>,
 ) -> Result<(), HornedError> {
     let misc = general;
@@ -446,23 +485,6 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
         } else {
             None
         }
-    }
-
-    // Helper: produce an optional `Annotations: <entries> ` prefix string for a
-    // clause when the `AnnotatedComponent` carries a non-empty annotation set.
-    // Returns an empty string when there are no annotations (common case).
-    fn ann_prefix<A: ForIRI>(
-        ann: &std::collections::BTreeSet<Annotation<A>>,
-        pm: &PrefixMapping,
-    ) -> String {
-        if ann.is_empty() {
-            return String::new();
-        }
-        let entries: Vec<String> = ann
-            .iter()
-            .map(|a| as_manchester::annotation_to_manchester(a, pm))
-            .collect();
-        format!("Annotations: {} ", entries.join(", "))
     }
 
     for kind in ComponentKind::all_kinds() {
@@ -1127,13 +1149,23 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
                         .expect("frame presence just confirmed by contains_key")
                         .clauses
                         .push(clause);
-                } else if let Some(fk) = known.get(subj) {
+                } else if let Some(fk) = known.kinds.get(subj).or_else(|| {
+                    known
+                        .class_annotations
+                        .contains_key(subj)
+                        .then_some(&FrameKind::Class)
+                }) {
                     // Declared in an earlier chunk of a streamed document, so
                     // it gets another frame; frames of one entity merge on
                     // reading.
+                    let decl_ann = match fk {
+                        FrameKind::Class => known.class_annotations.get(subj),
+                        _ => None,
+                    };
                     extra_frames.push(format!(
-                        "\n{}: {}\n    {}",
+                        "\n{}: {}{}\n    {}",
                         frame_keyword(fk),
+                        decl_ann.map_or("", String::as_str),
                         as_manchester::render_iri_to_string(subj, Some(mapping)),
                         clause
                     ));
@@ -1189,12 +1221,20 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
             }
         };
 
+        let decl_ann = match frame.kind {
+            // Declared with annotations in an earlier chunk.
+            FrameKind::Class if frame.decl_ann.is_empty() => known
+                .class_annotations
+                .get(&frame.subject_iri)
+                .unwrap_or(&frame.decl_ann),
+            _ => &frame.decl_ann,
+        };
+
         writeln!(write)?;
         writeln!(
             write,
-            "{}: {}{subject_display}",
-            frame_keyword(&frame.kind),
-            frame.decl_ann
+            "{}: {decl_ann}{subject_display}",
+            frame_keyword(&frame.kind)
         )?;
         // Emit standalone entity `Annotations:` clauses FIRST, before the logical
         // clauses — matching OWL-API's canonical frame layout. OWL-API's Manchester

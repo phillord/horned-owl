@@ -15,7 +15,10 @@ use self::rdf::reader::{ConcreteRDFOntology, IncompleteParse};
 use crate::error::HornedError;
 use crate::ontology::indexed::ForIndex;
 use crate::{
-    model::{Build, ForIRI, IRI},
+    model::{
+        AnnotationSubject, Build, ClassExpression, Component, ForIRI, IRI, Individual,
+        ObjectPropertyExpression, SubObjectPropertyExpression,
+    },
     ontology::{component_mapped::ComponentMappedOntology, set::SetOntology},
 };
 
@@ -257,6 +260,98 @@ pub(crate) fn resolve_doc_iri<A: ForIRI, B: AsRef<Build<A>>>(
         config.remote_body_limit,
         config.local_only,
     )?))
+}
+
+/// The entity whose frame or stanza `c` is written in, if there is just one.
+/// The streaming writers use it to keep an entity's components in one chunk.
+pub(crate) fn subject_iri<A: ForIRI>(c: &Component<A>) -> Option<&IRI<A>> {
+    use ClassExpression as CE;
+    fn class<A: ForIRI>(ce: &CE<A>) -> Option<&IRI<A>> {
+        match ce {
+            CE::Class(c) => Some(&c.0),
+            _ => None,
+        }
+    }
+    fn ope<A: ForIRI>(o: &ObjectPropertyExpression<A>) -> Option<&IRI<A>> {
+        match o {
+            ObjectPropertyExpression::ObjectProperty(p) => Some(&p.0),
+            _ => None,
+        }
+    }
+    fn individual<A: ForIRI>(i: &Individual<A>) -> Option<&IRI<A>> {
+        match i {
+            Individual::Named(n) => Some(&n.0),
+            _ => None,
+        }
+    }
+    match c {
+        Component::DeclareClass(d) => Some(&d.0.0),
+        Component::DeclareObjectProperty(d) => Some(&d.0.0),
+        Component::DeclareDataProperty(d) => Some(&d.0.0),
+        Component::DeclareAnnotationProperty(d) => Some(&d.0.0),
+        Component::DeclareNamedIndividual(d) => Some(&d.0.0),
+        Component::DeclareDatatype(d) => Some(&d.0.0),
+        Component::AnnotationAssertion(a) => match &a.subject {
+            AnnotationSubject::IRI(i) => Some(i),
+            _ => None,
+        },
+        // A GCI `C and (r some F)` is written in the stanza of `C`.
+        Component::SubClassOf(s) => match &s.sub {
+            CE::ObjectIntersectionOf(v) => v.first().and_then(class),
+            sub => class(sub),
+        },
+        Component::EquivalentClasses(a) => a.0.first().and_then(class),
+        Component::DisjointClasses(a) => a.0.first().and_then(class),
+        Component::DisjointUnion(a) => Some(&a.0.0),
+        Component::HasKey(a) => class(&a.ce),
+        Component::SubObjectPropertyOf(s) => match &s.sub {
+            SubObjectPropertyExpression::ObjectPropertyExpression(o) => ope(o),
+            SubObjectPropertyExpression::ObjectPropertyChain(_) => ope(&s.sup),
+        },
+        Component::EquivalentObjectProperties(a) => a.0.first().and_then(ope),
+        Component::DisjointObjectProperties(a) => a.0.first().and_then(ope),
+        Component::InverseObjectProperties(a) => Some(&a.0.0),
+        Component::ObjectPropertyDomain(a) => ope(&a.ope),
+        Component::ObjectPropertyRange(a) => ope(&a.ope),
+        Component::FunctionalObjectProperty(a) => ope(&a.0),
+        Component::InverseFunctionalObjectProperty(a) => ope(&a.0),
+        Component::ReflexiveObjectProperty(a) => ope(&a.0),
+        Component::IrreflexiveObjectProperty(a) => ope(&a.0),
+        Component::SymmetricObjectProperty(a) => ope(&a.0),
+        Component::AsymmetricObjectProperty(a) => ope(&a.0),
+        Component::TransitiveObjectProperty(a) => ope(&a.0),
+        Component::SubDataPropertyOf(a) => Some(&a.sub.0),
+        Component::EquivalentDataProperties(a) => a.0.first().map(|p| &p.0),
+        Component::DisjointDataProperties(a) => a.0.first().map(|p| &p.0),
+        Component::DataPropertyDomain(a) => Some(&a.dp.0),
+        Component::DataPropertyRange(a) => Some(&a.dp.0),
+        Component::FunctionalDataProperty(a) => Some(&a.0.0),
+        Component::SubAnnotationPropertyOf(a) => Some(&a.sub.0),
+        Component::AnnotationPropertyDomain(a) => Some(&a.ap.0),
+        Component::AnnotationPropertyRange(a) => Some(&a.ap.0),
+        Component::DatatypeDefinition(a) => Some(&a.kind.0),
+        Component::ClassAssertion(a) => individual(&a.i),
+        Component::SameIndividual(a) => a.0.first().and_then(individual),
+        Component::DifferentIndividuals(a) => a.0.first().and_then(individual),
+        Component::ObjectPropertyAssertion(a) => individual(&a.from),
+        Component::NegativeObjectPropertyAssertion(a) => individual(&a.from),
+        Component::DataPropertyAssertion(a) => individual(&a.from),
+        Component::NegativeDataPropertyAssertion(a) => individual(&a.from),
+        _ => None,
+    }
+}
+
+/// True if a streaming writer holding `held` components, the last about
+/// `last`, should write them before taking `next`. A chunk is extended past
+/// `chunk` while the entity stays the same, to at most twice `chunk`.
+pub(crate) fn chunk_is_full<A: ForIRI>(
+    held: usize,
+    chunk: usize,
+    last: Option<&IRI<A>>,
+    next: &Component<A>,
+) -> bool {
+    held >= chunk
+        && (held >= chunk.saturating_mul(2) || last.is_none() || last != subject_iri(next))
 }
 
 /// `mapping`'s entries as `StreamComponent::Prefix` items. `AA` is
