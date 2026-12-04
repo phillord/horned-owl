@@ -2,6 +2,7 @@
 name = "horned-pretty-rdf"
 version = "2.0.2"
 authors = ["Phillip Lord"]
+readme = "README.md"
 repository = "https://github.com/phillord/horned-owl"
 description = "RDF/XML Pretty Formatting"
 

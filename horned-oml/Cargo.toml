@@ -3,6 +3,7 @@ name = "horned-oml"
 version = "0.1.2"
 authors = ["Phillip Lord"]
 description = "Reader for the Ontological Modeling Language (OML), mapped to OWL, for horned-owl"
+readme = "README.md"
 repository = "https://github.com/phillord/horned-owl"
 edition = "2024"
 license = "LGPL-3.0"

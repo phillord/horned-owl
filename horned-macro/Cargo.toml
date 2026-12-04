@@ -2,7 +2,8 @@
 name = "horned-macro"
 version = "6.0.0"
 authors = ["Phillip Lord"]
-description = "Write Manchester Syntax (and, later, OWL Functional Syntax) directly in Rust source, checked at compile time"
+description = "Write Manchester and OWL Functional Syntax directly in Rust source, checked at compile time"
+readme = "README.md"
 repository = "https://github.com/phillord/horned-owl"
 edition = "2024"
 license = "LGPL-3.0"

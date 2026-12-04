@@ -8,9 +8,8 @@ models. Differences are categorized so that **genuine reader/writer defects stan
 from benign, expected normalization**. Point it at a large corpus (e.g. BioPortal) and
 it turns thousands of ontologies into a ranked list of real problems.
 
-Formats exercised: **RDF/XML, OWL/XML, OWL Functional (OFN), OWL Manchester (OMN)** as
-read *and* write targets; **Turtle / N-Triples** as read-only sources (horned-owl has no
-Turtle writer).
+Formats exercised: **RDF/XML, OWL/XML, OWL Functional (OFN), OWL Manchester (OMN) and OBO** as
+read *and* write targets; **Turtle / N-Triples** as read-only sources.
 
 ## How it works
 
@@ -46,6 +45,8 @@ Each difference between the source model and the round-tripped model is one of:
 | `inferred_declaration` | a `Declare*` the reader adds because a frame implies it | benign |
 | `nary_reshape` | an n-ary axiom re-split with identical logical content | benign |
 | `blank_node_relabel` | residual anonymous-individual id difference after canonicalization | benign-ish |
+| `normalization` | a recognised rewriting of the same content | benign |
+| `annotation_normalization` | paired items whose annotation sets are equal | benign |
 | `annotation_loss` | an axiom's annotation set changed/dropped on round-trip | **real** |
 | `unknown` | anything else | **real** |
 
@@ -102,7 +103,7 @@ its own JVM. Results record outcome, wall-clock time and the axiom count of the 
 so the reasoners can be compared against each other on the same ontology.
 
 Only ROBOT's reasoners — ELK, HermiT, JFact — are available today. The Rust ones can't be wired
-in yet: whelk-rs, rustdl and hermit-rs all pin `horned-owl ^1.4` while this workspace is on 3.0,
+in yet: whelk-rs, rustdl and hermit-rs all pin `horned-owl ^1.4` while this workspace is on 6.0,
 so depending on one resolves a *second* copy of horned-owl rather than sharing ours, and
 `[patch.crates-io]` doesn't bridge it (cargo reports the patch "was not used in the crate graph"
 and silently builds against 1.4.0). When that closes, ELK is whelk-rs's counterpart and HermiT is
@@ -126,7 +127,14 @@ The key is read from `--api-key` or the `BIOPORTAL_API_KEY` env var. A `.env.exa
 template is included; the binary does **not** load `.env` automatically, so source it first
 (`set -a; source .env; set +a`) or export the variable.
 
-- `roundtrip --formats rdf,owx,ofn,ofn_nom,omn,obo` restricts which target formats to write (default: all six). `ofn_nom` is written by the ofn writer and re-read by the experimental nom OFN reader, so both OFN readers see every ontology.
+- `roundtrip --formats rdf,owx,ofn_nom,omn_nom,obo_nom` restricts which target formats are
+  exercised (default: all). For OFN, OMN and OBO the plain name (`ofn`) re-reads with the
+  `horned-pest` reader and `_nom` with the `horned-owl` reader; `_stream_write`, `_stream_read`
+  and `_nom_stream` exercise the streaming writer, the streaming reader, or both. OFN, OMN and
+  OBO *source* files are read with `horned-pest`.
+- `--jobs` defaults to one worker per core; large ontologies can exhaust memory at that level.
+- `known_failures.json` lists cases understood to fail, which `roundtrip` skips unless given
+  `--run-all`. `horned-corpus check-known-failures --corpus <dir>` reports stale entries.
 - `fetch --timeout <secs>` bounds every request (default `180`). BioPortal's `include=all`
   ontology list alone is multi-MB and routinely exceeds reqwest's 30s default, so a timeout
   is effectively required for `fetch` to complete.
@@ -152,8 +160,7 @@ template is included; the binary does **not** load `.env` automatically, so sour
 
 ## Limitations
 
-- **No OBO** — horned-owl has no OBO reader, so `.obo` files are reported as `unknown`.
-- **Turtle is read-only** — there is no Turtle writer, so Turtle is a source format only.
+- **Turtle is read-only** — Turtle is a source format only, not a round-trip target.
 - **Blank-node canonicalization is a deterministic first cut** (structural sort + a
   visitor-based relabeling pass), not full RDF graph canonicalization; residual blank-node
   ordering differences are routed to `blank_node_relabel` rather than polluting the `unknown`

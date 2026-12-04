@@ -1,7 +1,15 @@
 Horned-Bin
 ==========
 
-This is a set of command line tools built using the `horned` crate and provide core services for the manipulation of OWL ontologies.
+This is a set of command line tools built using the [horned-owl](https://github.com/phillord/horned-owl) library, providing core services for the manipulation of OWL ontologies.
+
+### Installing
+
+```bash
+cargo install horned-bin
+```
+
+Reading OML needs the `oml` feature (`cargo install horned-bin --features oml`).
 
 ### Building
 
@@ -33,32 +41,45 @@ or
 horned-[TOOLNAME] <ARGUMENT_LIST>
 ```
 
-using the requested arguments.
+using the requested arguments. For example:
+
+```bash
+horned convert --to omn --to-file pizza.omn pizza.owl
+```
+
+Input may be RDF (RDF/XML, Turtle and so on), OWL/XML, Functional Syntax, Manchester Syntax or
+OBO. The `horned` binary, but not the standalone binaries, also accepts these options:
+
+| Option | Meaning |
+| --- | --- |
+| `--input-format <FORMAT>` | Override format detection; `guess` detects from the content. |
+| `--imports` | Also read the whole `owl:imports` closure (RDF input always does). |
+| `--lax` | Parse leniently. |
+| `--local-only` | Never access the network. |
+| `--remote-body-limit <BYTES>` | Maximum size of each remote document. |
 
 ### Description
 
 | `TOOLNAME` | Arguments | Summary | Source file |
 | ---  | ---       | ---     | ---         |
-| *big*  | `n`: unsigned integer | Generates an OWL file containing `n` class declarations.     | [source](src/bin/horned_big.rs) |
+| *big*  | `n`: unsigned integer, `--format`: format | Generates an ontology containing `n` class declarations.     | [source](src/bin/horned_big.rs) |
 | *compare*  | `ont-1`, `ont-2`: paths     | Compares the statistics of ontologies specified in `ont-1` and `ont-2`. | [source](src/bin/horned_compare.rs) |
-| *convert*  | `ont`: path, `--to`: format     | Converts `ont` to another OWL serialisation format. | [source](src/bin/horned_convert.rs) |
+| *convert*  | `ont`: path, `--to`: format, `--to-file`: path     | Converts `ont` to another format: `owx`, `ofn`, `omn`, `obo`, `owl` (RDF/XML) or another RDF syntax such as `ttl` or `nt`. | [source](src/bin/horned_convert.rs) |
 | *dump*  | `ont`: path     | Parses `ont` and returns the content of the data structures created by the parser. | [source](src/bin/horned_dump.rs) |
 | *materialize*  | `ont`: path     | Parses `ont`, downloading and resolving all of the ontologies imported by `ont`. | [source](src/bin/horned_materialize.rs) |
 | *parse*  | `ont`: path     | Parses `ont` and exits. | [source](src/bin/horned_parse.rs) |
-| *profile*  | `ont`: path     | Reports which OWL 2 profile(s) (EL/QL/RL/DL) `ont` conforms to. | [source](src/bin/horned_profile.rs) |
+| *profile*  | `ont`: path, `--profile`: `dl`, `el`, `ql`, `rl` or `all`, `--short`     | Reports which OWL 2 profile(s) (EL/QL/RL/DL) `ont` conforms to. | [source](src/bin/horned_profile.rs) |
 | *round*  | `ont`: path     | Parses `ont` and renders the obtained ontology. | [source](src/bin/horned_round.rs) |
 | *summary*  | `ont`: path     | Parses `ont` and returns statistics related to the obtained ontology. | [source](src/bin/horned_summary.rs) |
-| *triples*  | `ont`: path     | Parses `ont` as an ontology written using the OWL/RDF format and returns the obtained triples. | [source](src/bin/horned_triples.rs) |
+| *triples*  | `ont`: path     | Parses `ont` as RDF/XML and returns the obtained triples. | [source](src/bin/horned_triples.rs) |
 | *unparsed*  | `ont`: path     | Parses `ont` as an ontology written using the OWL/RDF format and shows what has not been successfully parsed. | [source](src/bin/horned_unparsed.rs) |
 | *validate*  | `ont`: path     | Parses `ont` and fails if any part of it could not be parsed. | [source](src/bin/horned_validate.rs) |
 
 ### Exit codes
 
-Every tool exits `0` on success and `1` on failure (there are no other exit
-codes -- this is the default behaviour Rust gives a `fn main() ->
-Result<(), E>` when it returns `Err`, printing the error to stderr).
-Argument errors, I/O errors, and syntax errors during parsing always cause a
-non-zero exit, in every tool.
+Every tool exits `0` on success. I/O errors, syntax errors and other failures
+exit `1`, printing the error to stderr; invalid command line arguments exit
+`2`.
 
 What differs between tools is whether a **semantically incomplete parse**
 also counts as failure. Some OWL/RDF/Turtle input can parse without a syntax

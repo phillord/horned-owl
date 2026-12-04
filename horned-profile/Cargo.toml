@@ -3,6 +3,7 @@ name = "horned-profile"
 version = "6.0.0"
 authors = ["Phillip Lord"]
 description = "OWL 2 profile (EL/QL/RL/DL) conformance checking for horned-owl ontologies"
+readme = "README.md"
 repository = "https://github.com/phillord/horned-owl"
 edition = "2024"
 license = "LGPL-3.0"
