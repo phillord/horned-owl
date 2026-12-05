@@ -425,53 +425,60 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         Ok((o, imports))
     }
 
+    /// The key in `entries` of the document that an import of `iri` names.
+    fn storage_iri(&self, iri: &IRI<A>) -> Option<&IRI<A>> {
+        self.entries
+            .get_key_value(iri)
+            .or_else(|| {
+                self.alias
+                    .get(iri)
+                    .and_then(|canonical| self.entries.get_key_value(canonical))
+            })
+            .map(|(key, _)| key)
+    }
+
+    /// The keys in `entries` of the imports closure of the document
+    /// stored under `iri`, nearest first. The document itself is not
+    /// included, even if it is imported by a cycle.
+    fn imports_closure(&self, iri: &IRI<A>) -> Result<Vec<IRI<A>>, HornedError> {
+        let mut seen = HashSet::from([iri]);
+        let mut closure = vec![iri];
+        let mut next = 0;
+        while let Some(&doc) = closure.get(next) {
+            next += 1;
+            for import in self.import_map.get(doc).into_iter().flatten() {
+                let key = self
+                    .storage_iri(import)
+                    .ok_or_else(|| HornedError::ImportError(import.to_string()))?;
+                if seen.insert(key) {
+                    closure.push(key);
+                }
+            }
+        }
+
+        Ok(closure.into_iter().skip(1).cloned().collect())
+    }
+
     // Finish the parse for the Ontology with the declared IRI.
     //
     // Returns a Result with HornedError in case of failure to parse,
     // or a boolean indicating whether the `IRI` is in the import closure.
     pub fn finish_parse(&mut self, iri: &IRI<A>) -> Result<bool, HornedError> {
-        let entries_pointer: *mut HashMap<_, _> = &mut self.entries;
+        let imports = self.imports_closure(iri)?;
 
-        // From the import map, we can extract the IRIs for the import
-        // closure for the Ontology that we wish to complete the parse
-        // of.
-        let import_iris = self.import_map.get(iri).unwrap();
-
-        // Now we can get references to the declarations of the actual
-        // ontologies. An import may reference an Ontology by its plain
-        // IRI even though it is stored under its version IRI, so fall
-        // back to the alias map if a direct lookup fails.
-        let import_closure: Result<Vec<_>, HornedError> = import_iris
+        // Taken out of the map so that it can be modified while the
+        // others are borrowed.
+        let Some(mut entry) = self.entries.remove(iri) else {
+            return Ok(false);
+        };
+        let declarations: Vec<_> = imports
             .iter()
-            .map(|i| {
-                self.entries
-                    .get(i)
-                    .or_else(|| {
-                        self.alias
-                            .get(i)
-                            .and_then(|canonical| self.entries.get(canonical))
-                    })
-                    .ok_or_else(|| HornedError::ImportError(i.to_string()))
-                    .map(|e| e.declaration_index())
-            })
+            .map(|i| self.entries[i].declaration_index())
             .collect();
+        let result = entry.finish_parse(&declarations);
+        self.entries.insert(iri.clone(), entry);
 
-        // If we cannot find one of the ontologies in the import
-        // closure, fail here
-        let import_closure = import_closure?;
-
-        // The import closure references ontologies in the entries
-        // HashMap. We need to modify one of the ontologies in the map
-        // while retaining a reference to the others. Hence the unsafe.
-        unsafe {
-            if let Some(e) = (*entries_pointer).get_mut(iri) {
-                e.finish_parse(&import_closure)
-                    .map_err(|err| in_document(err, iri.as_ref()))?;
-            } else {
-                return Ok(false);
-            }
-        }
-
+        result.map_err(|err| in_document(err, iri.as_ref()))?;
         Ok(true)
     }
 
