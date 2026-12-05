@@ -905,10 +905,15 @@ impl<A: ForIRI> FromPair<A> for Literal<A> {
                 let mut inner = pair.into_inner();
                 let literal = String::from_pair(inner.next().unwrap(), ctx)?;
                 let dty = Datatype::from_pair(inner.next().unwrap(), ctx)?;
-                Ok(Literal::Datatype {
-                    literal,
-                    datatype_iri: dty.0,
-                })
+                // `xsd:string` is the datatype of a simple literal.
+                if dty.0.as_ref() == "http://www.w3.org/2001/XMLSchema#string" {
+                    Ok(Literal::Simple { literal })
+                } else {
+                    Ok(Literal::Datatype {
+                        literal,
+                        datatype_iri: dty.0,
+                    })
+                }
             }
             Rule::StringLiteralWithLanguage => {
                 let mut inner = pair.into_inner();
@@ -1391,6 +1396,28 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![""]
         );
+    }
+
+    #[test]
+    fn xsd_string_is_a_simple_literal() {
+        let build = Build::<String>::new();
+        let mut mapping = PrefixMapping::default();
+        mapping
+            .add_prefix("xsd", "http://www.w3.org/2001/XMLSchema#")
+            .unwrap();
+        for txt in [r#""a"^^xsd:string"#, r#""a"^^<http://www.w3.org/2001/XMLSchema#string>"#] {
+            let pair = OwlFunctionalLexer::lex(Rule::Literal, txt)
+                .unwrap()
+                .next()
+                .unwrap();
+            let actual = Literal::from_pair(pair, &Context::new(&build, &mapping)).unwrap();
+            assert_eq!(
+                actual,
+                Literal::Simple {
+                    literal: String::from("a")
+                }
+            );
+        }
     }
 
     #[test]

@@ -254,10 +254,15 @@ impl<A: ForIRI> FromPair<A> for Literal<A> {
                 let literal = String::from_pair(parts.next().unwrap(), ctx)?;
                 // TypedLiteral = { QuotedString ~ "^^" ~ DatatypeIRI }
                 let dty = Datatype::from_pair(parts.next().unwrap(), ctx)?;
-                Ok(Literal::Datatype {
-                    literal,
-                    datatype_iri: dty.0,
-                })
+                // `xsd:string` is the datatype of a simple literal.
+                if dty.0.as_ref() == "http://www.w3.org/2001/XMLSchema#string" {
+                    Ok(Literal::Simple { literal })
+                } else {
+                    Ok(Literal::Datatype {
+                        literal,
+                        datatype_iri: dty.0,
+                    })
+                }
             }
             Rule::StringLiteralWithLanguage => {
                 let mut parts = inner.into_inner();
@@ -2738,6 +2743,27 @@ mod tests {
         //     }
         //     other => panic!("expected DataSomeValuesFrom, got {other:?}"),
         // }
+    }
+
+    #[test]
+    fn xsd_string_is_a_simple_literal() {
+        let b = Build::<RcStr>::new();
+        let mut pm = curie::PrefixMapping::default();
+        pm.add_prefix("xsd", "http://www.w3.org/2001/XMLSchema#")
+            .unwrap();
+        for text in [r#""a"^^xsd:string"#, r#""a"^^<http://www.w3.org/2001/XMLSchema#string>"#] {
+            let pair = ManchesterLexer::lex(Rule::Literal, text)
+                .unwrap()
+                .next()
+                .unwrap();
+            let actual = Literal::<RcStr>::from_pair(pair, &Context::new(&b, &pm)).unwrap();
+            assert_eq!(
+                actual,
+                horned_owl::model::Literal::Simple {
+                    literal: "a".to_string()
+                }
+            );
+        }
     }
 
     /// A restriction whose filler is a bare literal enumeration `{ "a", "b" }`

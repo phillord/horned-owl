@@ -449,3 +449,28 @@ fn rule_atom_lists(
     let doc = format!("Prefix: class: <http://e.com/>\nOntology: <http://e.com/o>\nRule: {rule}\n");
     assert_eq!(rule_lengths(&doc, chunk).first(), Some(&lengths));
 }
+
+#[test]
+fn xsd_string_is_a_simple_literal() {
+    let (ont, _) = nom_read(
+        "Prefix: : <http://e.com/>\n\
+         Ontology: <http://e.com/o>\n\
+         DataProperty: :p\n\
+         Individual: :i\n    Facts: :p \"a\", :p \"a\"^^xsd:string, \
+         :p \"a\"^^<http://www.w3.org/2001/XMLSchema#string>\n",
+    )
+    .unwrap();
+    let literals: Vec<_> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::DataPropertyAssertion(a) => Some(a.to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        literals,
+        vec![crate::model::Literal::Simple {
+            literal: "a".to_string()
+        }]
+    );
+}

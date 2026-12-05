@@ -150,10 +150,18 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
             datatype_iri: self.build.iri(format!("{XSD}{dt}")),
         };
         Ok(match x {
-            Lit::Typed(s, dt) => Literal::Datatype {
-                literal: s.clone(),
-                datatype_iri: self.iri(dt)?,
-            },
+            Lit::Typed(s, dt) => {
+                let datatype_iri = self.iri(dt)?;
+                // `xsd:string` is the datatype of a simple literal.
+                if datatype_iri.as_ref() == "http://www.w3.org/2001/XMLSchema#string" {
+                    Literal::Simple { literal: s.clone() }
+                } else {
+                    Literal::Datatype {
+                        literal: s.clone(),
+                        datatype_iri,
+                    }
+                }
+            }
             Lit::Lang(s, tag) => Literal::Language {
                 literal: s.clone(),
                 lang: tag.trim().to_string(),

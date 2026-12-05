@@ -272,3 +272,30 @@ fn nesting_is_limited(#[values("complement", "some", "data", "annotation")] kind
     let e = nom_read_on_small_stack(nested_axiom(kind, 100_000)).unwrap_err();
     assert!(e.contains("nested more than"), "{e}");
 }
+
+#[test]
+fn xsd_string_is_a_simple_literal() {
+    let (ont, _) = nom_read(
+        r#"Prefix(:=<http://e.com/>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(
+DataPropertyAssertion(:p :i "a")
+DataPropertyAssertion(:p :i "a"^^xsd:string)
+DataPropertyAssertion(:p :i "a"^^<http://www.w3.org/2001/XMLSchema#string>)
+)"#,
+    )
+    .unwrap();
+    let literals: Vec<_> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::DataPropertyAssertion(a) => Some(a.to),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        literals,
+        vec![crate::model::Literal::Simple {
+            literal: "a".to_string()
+        }]
+    );
+}
