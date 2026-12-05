@@ -1,7 +1,7 @@
 use curie::PrefixMapping;
 
 use crate::error::HornedError;
-use crate::io::shrink_iri_longest_match;
+use crate::io::ofn::reader::lex::pn_local;
 use crate::io::{StreamComponent, StreamOntology};
 use crate::model::*;
 use crate::ontology::component_mapped::ComponentMappedOntology;
@@ -158,13 +158,26 @@ where
     elem.push_attribute((key, &(val.into())[..]));
 }
 
-/// Add an IRI or AbbreviatedIRI attribute to elem
+/// `iri` as `prefix:local`, using the longest matching named prefix which
+/// leaves a valid local part.
+///
+/// Only named prefixes are written to the document, so the default slot of
+/// `mapping` is never used.
+fn abbreviate(mapping: &PrefixMapping, iri: &str) -> Option<String> {
+    mapping
+        .mappings()
+        .filter_map(|(name, value)| {
+            let local = iri.strip_prefix(value.as_str())?;
+            (pn_local(local) == Some(local.len())).then_some((value.len(), name, local))
+        })
+        .max_by_key(|(len, _, _)| *len)
+        .map(|(_, name, local)| format!("{name}:{local}"))
+}
+
+/// Add an IRI or abbreviatedIRI attribute to elem
 fn iri_or_curie(mapping: &PrefixMapping, elem: &mut BytesStart, iri: &str) {
-    match shrink_iri_longest_match(mapping, iri) {
-        Some(curie) => {
-            let curie = format!("{curie}");
-            elem.push_attribute(("IRI", &curie[..]));
-        }
+    match abbreviate(mapping, iri) {
+        Some(curie) => elem.push_attribute(("abbreviatedIRI", &curie[..])),
         None => elem.push_attribute(("IRI", iri)),
     }
 }
@@ -424,8 +437,8 @@ render! {
     {
         let iri_st: String = self.into();
 
-        match shrink_iri_longest_match(m, &iri_st[..]) {
-            Some(curie) => curie.to_string().within(w, m, "IRI"),
+        match abbreviate(m, &iri_st[..]) {
+            Some(curie) => curie.within(w, m, "AbbreviatedIRI"),
             None => iri_st.within(w, m, "IRI"),
         }
     }
@@ -1173,6 +1186,64 @@ mod test {
     }
 
     #[test]
+    fn curies_are_written_as_abbreviated_iris() {
+        let mut ont = ComponentMappedOntology::new_rc();
+        let build = Build::new();
+        ont.declare(build.class("http://example.com/A"));
+        ont.declare(build.class("http://default.org/B"));
+        // Not a valid local part, so not abbreviated.
+        ont.declare(build.class("http://example.com/a/b"));
+        ont.declare(build.class("http://example.com/c."));
+        ont.insert(AnnotationAssertion {
+            subject: build.iri("http://example.com/s").into(),
+            ann: Annotation {
+                ap: build.annotation_property("http://example.com/p"),
+                av: build.iri("http://default.org/o").into(),
+                ann: Default::default(),
+            },
+        });
+
+        let mut prefixes = PrefixMapping::default();
+        prefixes.add_prefix("ex", "http://example.com/").unwrap();
+        prefixes.add_prefix("", "http://default.org/").unwrap();
+
+        let mut buf = Vec::new();
+        write(&mut buf, &ont, Some(&prefixes)).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+
+        for expected in [
+            r#"<Class abbreviatedIRI="ex:A"/>"#,
+            r#"<Class abbreviatedIRI=":B"/>"#,
+            r#"<Class IRI="http://example.com/a/b"/>"#,
+            r#"<Class IRI="http://example.com/c."/>"#,
+            "<AbbreviatedIRI>ex:s</AbbreviatedIRI>",
+            "<AbbreviatedIRI>:o</AbbreviatedIRI>",
+        ] {
+            assert!(s.contains(expected), "no {expected} in: {s}");
+        }
+
+        let (ont_round, _) = read_ok(&mut s.as_bytes());
+        assert_eq!(ont, ont_round);
+    }
+
+    // A default prefix which is not written to the document cannot be used.
+    #[test]
+    fn unwritten_default_prefix_is_not_abbreviated() {
+        let mut ont = ComponentMappedOntology::new_rc();
+        let build = Build::new();
+        ont.declare(build.class("http://default.org/B"));
+
+        let mut prefixes = PrefixMapping::default();
+        prefixes.set_default("http://default.org/");
+
+        let mut buf = Vec::new();
+        write(&mut buf, &ont, Some(&prefixes)).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+
+        assert!(s.contains(r#"<Class IRI="http://default.org/B"/>"#), "{s}");
+    }
+
+    #[test]
     fn test_namespaces() {
         let s = roundtrip_to_string(include_str!("../../ont/owl-xml/ont.owx"));
 
@@ -1272,7 +1343,7 @@ mod test {
         let s = roundtrip_to_string(s);
         assert!(!s.contains("<NamedIndividual"));
         // I still do not understand IRI vs AbbreviatedIRI
-        assert!(s.contains("<IRI>"));
+        assert!(s.contains("<AbbreviatedIRI>"));
     }
 
     #[test]
