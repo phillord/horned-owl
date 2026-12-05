@@ -4,6 +4,8 @@ use crate::io::InputFormat;
 #[cfg(test)]
 use crate::io::ParserConfiguration;
 use crate::io::RDFParserConfiguration;
+use crate::io::rdf::reader::KindEvidence;
+use crate::io::rdf::reader::KindEvidenceIndex;
 use crate::io::rdf::reader::OntologyParser;
 use crate::io::rdf::reader::RDFOntology;
 use crate::io::rdf::reader::parser_with_build;
@@ -99,9 +101,21 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
         }
     }
 
-    fn finish_parse(&mut self, ic: &[&DeclarationMappedIndex<A, AA>]) -> Result<(), HornedError> {
+    fn finish_parse(
+        &mut self,
+        evidence: Option<KindEvidence<A>>,
+        imported: &KindEvidenceIndex<A>,
+        closure: &HashSet<usize>,
+        ic: &[&DeclarationMappedIndex<A, AA>],
+    ) -> Result<(), HornedError> {
         match self {
-            Entry::Rdf(p) => p.finish_parse(ic),
+            Entry::Rdf(p) => {
+                let evidence = match evidence {
+                    Some(evidence) => evidence,
+                    None => p.prepare_parse(ic)?,
+                };
+                p.complete_parse(evidence, imported, closure, ic)
+            }
             // Nothing is left to resolve.
             Entry::Done(_) => Ok(()),
         }
@@ -113,6 +127,14 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
             Entry::Done(o) => (o, IncompleteParse::default()),
         }
     }
+}
+
+/// The kind evidence of one RDF document, read ahead of its axioms.
+struct Evidence<A: ForIRI> {
+    // The document's number in `imported_evidence`.
+    number: usize,
+    // Taken when the document's axioms are read.
+    own: Option<KindEvidence<A>>,
 }
 
 pub struct ClosureOntologyParser<
@@ -140,6 +162,10 @@ pub struct ClosureOntologyParser<
     // that a document reachable by several import paths, or by a cycle,
     // is read once.
     visited: HashSet<IRI<A>>,
+    // The evidence of the documents in `entries`, and the part of it
+    // that their importers use. Both empty unless lax.
+    evidence: HashMap<IRI<A>, Evidence<A>>,
+    imported_evidence: KindEvidenceIndex<A>,
     config: RDFParserConfiguration<A, B>,
 }
 
@@ -153,6 +179,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
             order: Vec::new(),
             alias: HashMap::new(),
             visited: HashSet::new(),
+            evidence: HashMap::new(),
+            imported_evidence: KindEvidenceIndex::default(),
             config,
         }
     }
@@ -459,27 +487,91 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         Ok(closure.into_iter().skip(1).cloned().collect())
     }
 
+    /// Run `f` on the entry stored under `iri` and on the declaration
+    /// indexes of `imports`, or return None if there is no such entry.
+    fn with_imports<T>(
+        &mut self,
+        iri: &IRI<A>,
+        imports: &[IRI<A>],
+        f: impl FnOnce(
+            &mut Entry<A, AA, O, B>,
+            &[&DeclarationMappedIndex<A, AA>],
+        ) -> Result<T, HornedError>,
+    ) -> Result<Option<T>, HornedError> {
+        // Taken out of the map so that it can be modified while the
+        // others are borrowed.
+        let Some(mut entry) = self.entries.remove(iri) else {
+            return Ok(None);
+        };
+        let declarations: Vec<_> = imports
+            .iter()
+            .map(|i| self.entries[i].declaration_index())
+            .collect();
+        let result = f(&mut entry, &declarations);
+        self.entries.insert(iri.clone(), entry);
+
+        result
+            .map(Some)
+            .map_err(|err| in_document(err, iri.as_ref()))
+    }
+
+    /// Record the kind evidence of the document stored under `iri`, if it
+    /// is RDF and has not been recorded already.
+    fn read_evidence(&mut self, iri: &IRI<A>) -> Result<(), HornedError> {
+        if self.evidence.contains_key(iri) || !matches!(self.entries.get(iri), Some(Entry::Rdf(_)))
+        {
+            return Ok(());
+        }
+        let imports = self.imports_closure(iri)?;
+        let evidence = self.with_imports(iri, &imports, |entry, declarations| match entry {
+            Entry::Rdf(p) => {
+                let own = p.prepare_parse(declarations)?;
+                let importers = p.evidence_for_importers(&own);
+                Ok(Some((own, importers)))
+            }
+            Entry::Done(_) => Ok(None),
+        })?;
+        if let Some((own, importers)) = evidence.flatten() {
+            let number = self.evidence.len();
+            self.imported_evidence.insert(number, importers);
+            let own = Some(own);
+            self.evidence.insert(iri.clone(), Evidence { number, own });
+        }
+
+        Ok(())
+    }
+
     // Finish the parse for the Ontology with the declared IRI.
+    //
+    // In lax mode, the kinds of undeclared properties are inferred from
+    // the RDF documents of its imports closure as well as from itself.
     //
     // Returns a Result with HornedError in case of failure to parse,
     // or a boolean indicating whether the `IRI` is in the import closure.
     pub fn finish_parse(&mut self, iri: &IRI<A>) -> Result<bool, HornedError> {
         let imports = self.imports_closure(iri)?;
 
-        // Taken out of the map so that it can be modified while the
-        // others are borrowed.
-        let Some(mut entry) = self.entries.remove(iri) else {
-            return Ok(false);
-        };
-        let declarations: Vec<_> = imports
+        // The evidence of every document in the closure is read before
+        // the axioms of this one.
+        if self.config.common.lax {
+            for doc in imports.iter().chain([iri]) {
+                self.read_evidence(doc)?;
+            }
+        }
+        let own = self.evidence.get_mut(iri).and_then(|e| e.own.take());
+        let closure: HashSet<usize> = imports
             .iter()
-            .map(|i| self.entries[i].declaration_index())
+            .filter_map(|i| self.evidence.get(i))
+            .map(|e| e.number)
             .collect();
-        let result = entry.finish_parse(&declarations);
-        self.entries.insert(iri.clone(), entry);
+        // Also out of the struct while `entries` is modified.
+        let imported = std::mem::take(&mut self.imported_evidence);
+        let result = self.with_imports(iri, &imports, |entry, declarations| {
+            entry.finish_parse(own, &imported, &closure, declarations)
+        });
+        self.imported_evidence = imported;
 
-        result.map_err(|err| in_document(err, iri.as_ref()))?;
-        Ok(true)
+        Ok(result?.is_some())
     }
 
     // Return ontology in potentially incompletely parsed state

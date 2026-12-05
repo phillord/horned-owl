@@ -578,6 +578,126 @@ impl<T> OneOrMany<T> {
     }
 }
 
+/// What the triples of one document show about the kinds of its
+/// properties, for lax reading. Empty unless lax.
+#[derive(Debug)]
+pub(crate) struct KindEvidence<A: ForIRI> {
+    // Properties shown to be object or data properties.
+    object: HashSet<IRI<A>>,
+    data: HashSet<IRI<A>>,
+    // Sub and super properties, which share a kind.
+    sub_of: Vec<(IRI<A>, IRI<A>)>,
+    // Uses that only show a property to be an object property where
+    // they are.
+    object_use: HashSet<IRI<A>>,
+    // Equivalent and disjoint properties.
+    related: Vec<(IRI<A>, IRI<A>)>,
+}
+
+impl<A: ForIRI> Default for KindEvidence<A> {
+    fn default() -> Self {
+        KindEvidence {
+            object: d!(),
+            data: d!(),
+            sub_of: d!(),
+            object_use: d!(),
+            related: d!(),
+        }
+    }
+}
+
+/// One thing a document's `KindEvidence` says about a property.
+#[derive(Debug)]
+enum KindFact<A: ForIRI> {
+    Object,
+    Data,
+    ObjectUse,
+    // A pair, held under both of its properties.
+    SubOf(IRI<A>, IRI<A>),
+    Related(IRI<A>, IRI<A>),
+}
+
+/// The `KindEvidence` of several documents, by property, so that a
+/// document importing them need only look at the properties it mentions.
+#[derive(Debug)]
+pub(crate) struct KindEvidenceIndex<A: ForIRI>(HashMap<IRI<A>, Vec<(usize, KindFact<A>)>>);
+
+impl<A: ForIRI> Default for KindEvidenceIndex<A> {
+    fn default() -> Self {
+        KindEvidenceIndex(d!())
+    }
+}
+
+impl<A: ForIRI> KindEvidenceIndex<A> {
+    /// Add the evidence of the document numbered `doc`.
+    pub(crate) fn insert(&mut self, doc: usize, evidence: KindEvidence<A>) {
+        let mut add = |p: IRI<A>, fact| self.0.entry(p).or_default().push((doc, fact));
+        for p in evidence.object {
+            add(p, KindFact::Object);
+        }
+        for p in evidence.data {
+            add(p, KindFact::Data);
+        }
+        for p in evidence.object_use {
+            add(p, KindFact::ObjectUse);
+        }
+        for (p, q) in evidence.sub_of {
+            add(p.clone(), KindFact::SubOf(p.clone(), q.clone()));
+            add(q.clone(), KindFact::SubOf(p, q));
+        }
+        for (p, q) in evidence.related {
+            add(p.clone(), KindFact::Related(p.clone(), q.clone()));
+            add(q.clone(), KindFact::Related(p, q));
+        }
+    }
+
+    /// The evidence of the documents `docs` about the properties
+    /// `mentioned`, and about those that they are paired with.
+    fn about<'a>(
+        &'a self,
+        mentioned: impl Iterator<Item = &'a IRI<A>>,
+        docs: &HashSet<usize>,
+    ) -> KindEvidence<A> {
+        let mut evidence = KindEvidence::default();
+        let mut seen = HashSet::new();
+        let mut queue: Vec<&IRI<A>> = mentioned.filter(|p| seen.insert(*p)).collect();
+        while let Some(p) = queue.pop() {
+            for (doc, fact) in self.0.get(p).into_iter().flatten() {
+                if !docs.contains(doc) {
+                    continue;
+                }
+                match fact {
+                    KindFact::Object => {
+                        evidence.object.insert(p.clone());
+                    }
+                    KindFact::Data => {
+                        evidence.data.insert(p.clone());
+                    }
+                    KindFact::ObjectUse => {
+                        evidence.object_use.insert(p.clone());
+                    }
+                    KindFact::SubOf(a, b) | KindFact::Related(a, b) => {
+                        // Once, from its first property.
+                        if a == p {
+                            let pairs = match fact {
+                                KindFact::SubOf(..) => &mut evidence.sub_of,
+                                _ => &mut evidence.related,
+                            };
+                            pairs.push((a.clone(), b.clone()));
+                        }
+                        for q in [a, b] {
+                            if seen.insert(q) {
+                                queue.push(q);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        evidence
+    }
+}
+
 /// An ontology parser which takes a set of RDF triples and turns them
 /// into an RDFOntology.
 #[derive(Debug)]
@@ -2459,27 +2579,49 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         Ok(())
     }
 
-    /// The undeclared properties that the other triples show to be object
-    /// or data properties, for lax reading.
+    /// What this document's triples show about the kinds of properties.
     ///
     /// Object properties are those with an inverse, a property chain, an
     /// object-only characteristic or a class as range; data properties are
-    /// those with a datatype as range or a data restriction. A sub or super
-    /// property of a property of a kind has that kind too.
+    /// those with a datatype as range or a data restriction.
     ///
     /// Must follow `data_ranges` and precede `class_expressions`.
-    #[allow(clippy::type_complexity)]
-    fn property_kind_evidence(
-        &self,
-        ic: &[&DeclarationMappedIndex<A, AA>],
-    ) -> (HashSet<IRI<A>>, HashSet<IRI<A>>) {
-        let mut object: HashSet<IRI<A>> = HashSet::new();
-        let mut data: HashSet<IRI<A>> = HashSet::new();
+    fn kind_evidence(&self, ic: &[&DeclarationMappedIndex<A, AA>]) -> KindEvidence<A> {
+        let mut evidence = KindEvidence::default();
         if !self.config.lax {
-            return (object, data);
+            return evidence;
         }
+        let KindEvidence {
+            object,
+            data,
+            sub_of,
+            object_use,
+            related,
+        } = &mut evidence;
         data.extend(self.restriction_properties(true, ic));
-        let mut sub_of: Vec<(IRI<A>, IRI<A>)> = vec![];
+        object_use.extend(self.restriction_properties(false, ic));
+        // Anonymous inverses.
+        object_use.extend(
+            self.object_property_expression
+                .values()
+                .filter_map(|ope| match ope {
+                    ObjectPropertyExpression::InverseObjectProperty(op) => Some(op.0.clone()),
+                    _ => None,
+                }),
+        );
+        // Negative property assertions.
+        object_use.extend(self.bnode.values().filter_map(|v| {
+            let triples = v.as_slice();
+            triples
+                .iter()
+                .any(|t| matches!(t[1], Term::OWL(VOWL::TargetIndividual)))
+                .then(|| {
+                    triples.iter().find_map(|t| match t {
+                        [_, Term::OWL(VOWL::AssertionProperty), Term::Iri(p)] => Some(p.clone()),
+                        _ => None,
+                    })
+                })?
+        }));
         for t in &self.simple {
             match t.triple() {
                 [Term::Iri(p), Term::OWL(VOWL::InverseOf), Term::Iri(q)] => {
@@ -2487,9 +2629,20 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     object.insert(q.clone());
                 }
                 [Term::Iri(p), Term::OWL(VOWL::InverseOf), _]
-                | [_, Term::OWL(VOWL::InverseOf), Term::Iri(p)]
-                | [Term::Iri(p), Term::OWL(VOWL::PropertyChainAxiom), _] => {
+                | [_, Term::OWL(VOWL::InverseOf), Term::Iri(p)] => {
                     object.insert(p.clone());
+                }
+                [sup, Term::OWL(VOWL::PropertyChainAxiom), chain] => {
+                    if let Term::Iri(p) = sup {
+                        object.insert(p.clone());
+                    }
+                    if let Term::BNode(id) = chain {
+                        for member in self.bnode_seq.get(id).into_iter().flatten() {
+                            if let Term::Iri(p) = member {
+                                object_use.insert(p.clone());
+                            }
+                        }
+                    }
                 }
                 [
                     Term::Iri(p),
@@ -2519,13 +2672,105 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     } else if self.term_is_kind(range, NamedOWLEntityKind::Class, ic) {
                         object.insert(p.clone());
                     }
+                    // A range that is an anonymous class expression.
+                    let is_class = match range {
+                        Term::OWL(VOWL::Thing | VOWL::Nothing) => true,
+                        Term::BNode(id) => self.bnode.contains_key(id),
+                        _ => false,
+                    };
+                    if is_class {
+                        object_use.insert(p.clone());
+                    }
                 }
                 [Term::Iri(p), Term::RDFS(VRDFS::SubPropertyOf), Term::Iri(q)] => {
                     sub_of.push((p.clone(), q.clone()));
                 }
+                [
+                    Term::Iri(p),
+                    Term::OWL(VOWL::EquivalentProperty | VOWL::PropertyDisjointWith),
+                    Term::Iri(q),
+                ] => related.push((p.clone(), q.clone())),
                 _ => {}
             }
         }
+        evidence
+    }
+
+    /// The part of `evidence` to pass to documents importing this one.
+    /// What it says of properties that this document declares to be
+    /// object or data properties, their declarations say already.
+    pub(crate) fn evidence_for_importers(&self, evidence: &KindEvidence<A>) -> KindEvidence<A> {
+        let declared = |iri: &IRI<A>| {
+            self.iri_is_kind(iri, NamedOWLEntityKind::ObjectProperty, &[])
+                || self.iri_is_kind(iri, NamedOWLEntityKind::DataProperty, &[])
+        };
+        let undeclared = |set: &HashSet<IRI<A>>| -> HashSet<IRI<A>> {
+            set.iter().filter(|i| !declared(i)).cloned().collect()
+        };
+        let unsettled = |pairs: &[(IRI<A>, IRI<A>)]| -> Vec<(IRI<A>, IRI<A>)> {
+            pairs
+                .iter()
+                .filter(|(p, q)| !(declared(p) && declared(q)))
+                .cloned()
+                .collect()
+        };
+        KindEvidence {
+            object: undeclared(&evidence.object),
+            data: undeclared(&evidence.data),
+            sub_of: unsettled(&evidence.sub_of),
+            object_use: undeclared(&evidence.object_use),
+            related: unsettled(&evidence.related),
+        }
+    }
+
+    /// Every IRI that the triples yet to be read refer to.
+    fn mentioned_iris(&self) -> impl Iterator<Item = &IRI<A>> {
+        let inverses = self
+            .object_property_expression
+            .values()
+            .filter_map(|ope| match ope {
+                ObjectPropertyExpression::InverseObjectProperty(op) => Some(&op.0),
+                _ => None,
+            });
+        self.simple
+            .iter()
+            .map(|t| t.triple())
+            .chain(self.bnode.values().flat_map(|v| v.iter()))
+            .flatten()
+            .chain(self.bnode_seq.values().flatten())
+            .filter_map(|t| match t {
+                Term::Iri(iri) => Some(iri),
+                _ => None,
+            })
+            .chain(inverses)
+    }
+
+    /// Set `object_evidence`, `data_evidence` and `object_use` from the
+    /// evidence of this document and of those it imports.
+    fn resolve_kind_evidence(
+        &mut self,
+        own: KindEvidence<A>,
+        imported: KindEvidence<A>,
+        ic: &[&DeclarationMappedIndex<A, AA>],
+    ) {
+        if !self.config.lax {
+            return;
+        }
+        let KindEvidence {
+            mut object,
+            mut data,
+            mut sub_of,
+            mut object_use,
+            mut related,
+        } = own;
+        object.extend(imported.object);
+        data.extend(imported.data);
+        sub_of.extend(imported.sub_of);
+        object_use.extend(imported.object_use);
+        related.extend(imported.related);
+
+        // A sub or super property of a property of a kind has that kind
+        // too.
         let known = |iri: &IRI<A>, kind, set: &HashSet<IRI<A>>| {
             set.contains(iri) || self.iri_is_kind(iri, kind, ic)
         };
@@ -2547,86 +2792,18 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         // An explicit declaration is never overridden.
         object.retain(|i| !self.is_declared_property(i, ic));
         data.retain(|i| !self.is_declared_property(i, ic));
-        (object, data)
-    }
 
-    /// Every property that something shows to be an object property:
-    /// `object_evidence`, and the uses that only show the kind of the
-    /// property where they are.
-    ///
-    /// Must follow `property_kind_evidence` and precede
-    /// `class_expressions`.
-    fn any_object_evidence(&self, ic: &[&DeclarationMappedIndex<A, AA>]) -> HashSet<IRI<A>> {
-        if !self.config.lax {
-            return HashSet::new();
-        }
-        let mut evidence: HashSet<IRI<A>> = self
-            .object_evidence
-            .iter()
-            .cloned()
-            .chain(self.restriction_properties(false, ic))
-            .collect();
-        // Anonymous inverses.
-        evidence.extend(
-            self.object_property_expression
-                .values()
-                .filter_map(|ope| match ope {
-                    ObjectPropertyExpression::InverseObjectProperty(op) => Some(op.0.clone()),
-                    _ => None,
-                }),
-        );
-        // Negative property assertions.
-        evidence.extend(self.bnode.values().filter_map(|v| {
-            let triples = v.as_slice();
-            triples
-                .iter()
-                .any(|t| matches!(t[1], Term::OWL(VOWL::TargetIndividual)))
-                .then(|| {
-                    triples.iter().find_map(|t| match t {
-                        [_, Term::OWL(VOWL::AssertionProperty), Term::Iri(p)] => Some(p.clone()),
-                        _ => None,
-                    })
-                })?
-        }));
-        let mut related: Vec<(&IRI<A>, &IRI<A>)> = vec![];
-        for t in &self.simple {
-            match t.triple() {
-                [_, Term::OWL(VOWL::PropertyChainAxiom), Term::BNode(id)] => {
-                    for member in self.bnode_seq.get(id).into_iter().flatten() {
-                        if let Term::Iri(p) = member {
-                            evidence.insert(p.clone());
-                        }
-                    }
-                }
-                // A range that is an anonymous class expression.
-                [Term::Iri(p), Term::RDFS(VRDFS::Range), range] => {
-                    let is_class = match range {
-                        Term::OWL(VOWL::Thing | VOWL::Nothing) => true,
-                        Term::BNode(id) => self.bnode.contains_key(id),
-                        _ => false,
-                    };
-                    if is_class {
-                        evidence.insert(p.clone());
-                    }
-                }
-                [
-                    Term::Iri(p),
-                    Term::RDFS(VRDFS::SubPropertyOf)
-                    | Term::OWL(VOWL::EquivalentProperty | VOWL::PropertyDisjointWith),
-                    Term::Iri(q),
-                ] => related.push((p, q)),
-                _ => {}
-            }
-        }
+        object_use.extend(object.iter().cloned());
         // Related properties share a kind.
+        related.append(&mut sub_of);
         loop {
             let mut changed = false;
-            for &(p, q) in &related {
+            for (p, q) in &related {
                 for (a, b) in [(p, q), (q, p)] {
-                    if evidence.contains(a)
+                    if object_use.contains(a)
                         || self.iri_is_kind(a, NamedOWLEntityKind::ObjectProperty, ic)
                     {
-                        changed |= evidence.insert(b.clone());
+                        changed |= object_use.insert(b.clone());
                     }
                 }
             }
@@ -2634,7 +2811,10 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 break;
             }
         }
-        evidence
+
+        self.object_evidence = object;
+        self.data_evidence = data;
+        self.object_use = object_use;
     }
 
     /// OWL 2 requires at least two members in `DifferentIndividuals` and
@@ -3653,6 +3833,16 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         &mut self,
         ic: &[&DeclarationMappedIndex<A, AA>],
     ) -> Result<(), HornedError> {
+        let evidence = self.prepare_parse(ic)?;
+        self.complete_parse(evidence, &d!(), &d!(), ic)
+    }
+
+    /// The first part of `finish_parse`, which needs only declarations,
+    /// returning this document's own kind evidence.
+    pub(crate) fn prepare_parse(
+        &mut self,
+        ic: &[&DeclarationMappedIndex<A, AA>],
+    ) -> Result<KindEvidence<A>, HornedError> {
         // Table 10
         self.simple_annotations(false, ic)?;
 
@@ -3661,8 +3851,24 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         // Table 8:
         self.object_property_expressions();
 
-        (self.object_evidence, self.data_evidence) = self.property_kind_evidence(ic);
-        self.object_use = self.any_object_evidence(ic);
+        Ok(self.kind_evidence(ic))
+    }
+
+    /// The rest of `finish_parse`, following `prepare_parse`. `closure`
+    /// is the numbers in `imported` of the documents imported.
+    pub(crate) fn complete_parse(
+        &mut self,
+        own: KindEvidence<A>,
+        imported: &KindEvidenceIndex<A>,
+        closure: &HashSet<usize>,
+        ic: &[&DeclarationMappedIndex<A, AA>],
+    ) -> Result<(), HornedError> {
+        let imported = if imported.0.is_empty() {
+            d!()
+        } else {
+            imported.about(self.mentioned_iris(), closure)
+        };
+        self.resolve_kind_evidence(own, imported, ic);
 
         // Table 13: Parsing of Class Expressions
         self.class_expressions(ic)?;
