@@ -2490,6 +2490,13 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         evidence
     }
 
+    /// OWL 2 requires at least two members in `DifferentIndividuals` and
+    /// the property disjointness axioms. Strict mode leaves a shorter
+    /// list unparsed.
+    fn has_nary_arity(&self, bnodeid: &BNode<A>) -> bool {
+        self.config.lax || self.bnode_seq.get(bnodeid).is_none_or(|s| s.len() >= 2)
+    }
+
     fn axioms(&mut self, ic: &[&DeclarationMappedIndex<A, AA>]) -> Result<(), HornedError> {
         let mut single_bnodes = vec![];
 
@@ -2561,7 +2568,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 [
                     [_, Term::OWL(VOWL::Members), Term::BNode(bnodeid)], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::AllDifferent)],
-                ] => {
+                ] if self.has_nary_arity(bnodeid) => {
                     ok_some! {
                         DifferentIndividuals (
                             self.retrieve_to_ni_seq(bnodeid)?
@@ -2581,7 +2588,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 [
                     [_, Term::OWL(VOWL::DistinctMembers), Term::BNode(bnodeid)], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::AllDifferent)],
-                ] => {
+                ] if self.has_nary_arity(bnodeid) => {
                     ok_some! {
                         DifferentIndividuals (
                             self.retrieve_to_ni_seq(bnodeid)?
@@ -2602,7 +2609,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 [
                     [_, Term::OWL(VOWL::Members), Term::BNode(bnodeid)], //:
                     [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::AllDisjointProperties)],
-                ] => {
+                ] if self.has_nary_arity(bnodeid) => {
                     ok_some! {
                         {
                             let terms = self.bnode_seq.get(bnodeid)?.clone();
@@ -3930,7 +3937,11 @@ mod test {
     #[rstest]
     fn test_read_ok(#[files("src/ont/owl-rdf/ambiguous/*.owl")] resource: PathBuf) {
         let resource = &slurp::read_all_to_string(&resource).unwrap();
-        read_ok(&mut resource.as_bytes());
+        let mut config: RDFParserConfiguration<RcStr> = Default::default();
+        config.common.lax = true;
+        let (_, incomplete) =
+            read::<RcStr, RcAnnotatedComponent, _, _>(&mut resource.as_bytes(), config).unwrap();
+        assert!(incomplete.is_complete(), "{incomplete:#?}");
     }
 
     #[test]
@@ -4341,6 +4352,59 @@ mod test {
         lax: bool,
     ) -> Result<ConcreteRDFOntology<RcStr, Rc<AnnotatedComponent<RcStr>>>, HornedError> {
         read_ttl_incomplete(ont, lax).map(|(ont, _)| ont)
+    }
+
+    /// bubo cannot express these: OWL 2 requires at least two members.
+    #[rstest]
+    #[case(
+        "owl:AllDifferent",
+        "owl:members",
+        ":a",
+        ComponentKind::DifferentIndividuals
+    )]
+    #[case(
+        "owl:AllDifferent",
+        "owl:distinctMembers",
+        ":a",
+        ComponentKind::DifferentIndividuals
+    )]
+    #[case(
+        "owl:AllDisjointProperties",
+        "owl:members",
+        ":p",
+        ComponentKind::DisjointObjectProperties
+    )]
+    #[case(
+        "owl:AllDisjointProperties",
+        "owl:members",
+        ":d",
+        ComponentKind::DisjointDataProperties
+    )]
+    fn single_member_nary_is_read_only_when_lax(
+        #[case] ty: &str,
+        #[case] members: &str,
+        #[case] member: &str,
+        #[case] kind: ComponentKind,
+    ) {
+        let doc = format!(
+            "@prefix : <http://www.example.com/iri#> .
+             @prefix owl: <http://www.w3.org/2002/07/owl#> .
+             @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+             <http://www.example.com/iri> a owl:Ontology .
+             :a a owl:NamedIndividual .
+             :p a owl:ObjectProperty .
+             :d a owl:DatatypeProperty .
+             [] a {ty} ; {members} ( {member} ) ; rdfs:comment \"annotated\" ."
+        );
+
+        let (ont, incomplete) = read_ttl_incomplete(&doc, false).unwrap();
+        assert!(annotations_on(&ont, kind).is_empty());
+        assert_eq!(incomplete.bnode.len(), 1);
+        assert_eq!(incomplete.bnode_seq.len(), 1);
+
+        let (ont, incomplete) = read_ttl_incomplete(&doc, true).unwrap();
+        assert_eq!(comment_count(&annotations_on(&ont, kind)), vec![1]);
+        assert!(incomplete.is_complete());
     }
 
     const PUN_HEAD: &str = r#"@prefix : <http://example.org/pun#> .

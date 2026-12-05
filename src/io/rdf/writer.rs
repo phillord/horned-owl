@@ -2177,10 +2177,13 @@ mod test {
     }
 
     fn read_ok<R: BufRead>(bufread: &mut R) -> SetOntology<RcStr> {
-        let r = crate::io::rdf::reader::read::<RcStr, RcAnnotatedComponent, _, _>(
-            bufread,
-            Default::default(),
-        );
+        read_ok_with(bufread, false)
+    }
+
+    fn read_ok_with<R: BufRead>(bufread: &mut R, lax: bool) -> SetOntology<RcStr> {
+        let mut config: crate::io::RDFParserConfiguration<RcStr> = Default::default();
+        config.common.lax = lax;
+        let r = crate::io::rdf::reader::read::<RcStr, RcAnnotatedComponent, _, _>(bufread, config);
         assert!(r.is_ok(), "Expected ontology, got failure:{:?}", r.err());
         let (o, incomplete) = r.ok().unwrap();
         let o: SetOntology<RcStr> = o.into();
@@ -2308,7 +2311,11 @@ mod test {
     }
 
     fn roundtrip(ont: &str) -> (SetOntology<RcStr>, SetOntology<RcStr>) {
-        let ont_orig = read_ok(&mut ont.as_bytes());
+        roundtrip_with(ont, false)
+    }
+
+    fn roundtrip_with(ont: &str, lax: bool) -> (SetOntology<RcStr>, SetOntology<RcStr>) {
+        let ont_orig = read_ok_with(&mut ont.as_bytes(), lax);
         let temp_file = tempfile::NamedTempFile::new().unwrap();
 
         let file = File::create(temp_file.path()).ok().unwrap();
@@ -2320,7 +2327,7 @@ mod test {
         buf_writer.flush().ok();
 
         let file = File::open(temp_file.path()).ok().unwrap();
-        let ont_round = read_ok(&mut BufReader::new(&file));
+        let ont_round = read_ok_with(&mut BufReader::new(&file), lax);
 
         (ont_orig, ont_round)
     }
@@ -2344,7 +2351,8 @@ mod test {
     #[rstest]
     fn roundtrip_rdf_ambiguous(#[files("src/ont/owl-rdf/ambiguous/*.owl")] resource: PathBuf) {
         let resource = &slurp::read_all_to_string(&resource).unwrap();
-        assert_round(resource);
+        let (ont_orig, ont_round) = roundtrip_with(resource, true);
+        assert_eq!(ont_orig, ont_round);
     }
 
     /// Pipes owx's `read_to_stream` straight into rdf's `write_stream` --
