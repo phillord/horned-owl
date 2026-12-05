@@ -16,6 +16,15 @@ fn lit(s: &str, i: usize, l: &str) -> Idx {
     s[i..].starts_with(l).then(|| i + l.len())
 }
 
+/// `^l`: ASCII case is ignored.
+fn lit_ci(s: &str, i: usize, l: &str) -> Idx {
+    let j = i + l.len();
+    s.as_bytes()
+        .get(i..j)
+        .is_some_and(|b| b.eq_ignore_ascii_case(l.as_bytes()))
+        .then_some(j)
+}
+
 /// Between `min` and `max` bytes satisfying `p`, as many as possible.
 fn count(s: &str, mut i: usize, min: usize, max: usize, p: fn(&u8) -> bool) -> Idx {
     let mut n = 0;
@@ -153,7 +162,7 @@ fn irregular(s: &str, i: usize) -> Idx {
         "sgn-BE-NL",
         "sgn-CH-DE",
     ];
-    one_of(s, i, TAGS)
+    TAGS.iter().find_map(|t| lit_ci(s, i, t))
 }
 
 fn regular(s: &str, i: usize) -> Idx {

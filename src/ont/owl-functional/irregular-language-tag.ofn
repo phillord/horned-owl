@@ -1,0 +1,40 @@
+Prefix(:=<http://www.example.com/iri#>)
+Prefix(o:=<http://www.example.com/iri#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<http://www.example.com/iri>
+<http://www.example.com/viri>
+
+Declaration(Class(o:A))
+Declaration(Class(o:B))
+Declaration(Class(o:C))
+Declaration(Class(o:D))
+
+
+############################
+#   Classes
+############################
+
+# Class: <http://www.example.com/iri#A> (colour)
+
+AnnotationAssertion(rdfs:label o:A "colour"@en-gb-oed)
+
+# Class: <http://www.example.com/iri#B> (b)
+
+AnnotationAssertion(rdfs:label o:B "b"@sgn-be-fr)
+
+# Class: <http://www.example.com/iri#C> (c)
+
+AnnotationAssertion(rdfs:label o:C "c"@sgn-be-nl)
+
+# Class: <http://www.example.com/iri#D> (d)
+
+AnnotationAssertion(rdfs:label o:D "d"@sgn-ch-de)
+
+
+)
