@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap};
 use curie::PrefixMapping;
 
 use crate::model::*;
+use crate::vocab::to_built_in_entity;
 
 // --- namespaces the OBO→OWL mapping relies on ------------------------------
 
@@ -555,16 +556,20 @@ impl<A: ForIRI> Finalizer<A> {
         }
     }
 
-    /// Declare every class / object-property / annotation-property referenced
-    /// by an axiom but not already declared — matching robot/oboformat, which
-    /// emit a Declaration for every entity in the signature. Seeded from
-    /// owlmake's `declare_referenced_entities`.
+    /// Declare every entity referenced by an axiom but not already declared —
+    /// matching robot/oboformat, which emit a Declaration for every entity in
+    /// the signature, other than built-in classes, object properties and data
+    /// properties. Seeded from owlmake's `declare_referenced_entities`.
     fn declarations(&self, b: &Build<A>) -> Vec<AnnotatedComponent<A>> {
         let mut out = Vec::new();
-        for c in self.classes.difference(&self.declared_c) {
+        for c in not_built_in(&self.classes, &self.declared_c, NamedOWLEntityKind::Class) {
             out.push(component(DeclareClass(b.class(c.clone()))));
         }
-        for p in self.ops.difference(&self.declared_o) {
+        for p in not_built_in(
+            &self.ops,
+            &self.declared_o,
+            NamedOWLEntityKind::ObjectProperty,
+        ) {
             out.push(component(DeclareObjectProperty(
                 b.object_property(p.clone()),
             )));
@@ -574,7 +579,11 @@ impl<A: ForIRI> Finalizer<A> {
                 b.annotation_property(p.clone()),
             )));
         }
-        for p in self.dps.difference(&self.declared_d) {
+        for p in not_built_in(
+            &self.dps,
+            &self.declared_d,
+            NamedOWLEntityKind::DataProperty,
+        ) {
             out.push(component(DeclareDataProperty(b.data_property(p.clone()))));
         }
         for i in self.inds.difference(&self.declared_i) {
@@ -584,6 +593,17 @@ impl<A: ForIRI> Finalizer<A> {
         }
         out
     }
+}
+
+/// The `used` IRIs which need a declaration: not `declared`, and not a
+/// built-in entity of this `kind`.
+fn not_built_in<'a, A: ForIRI>(
+    used: &'a BTreeSet<IRI<A>>,
+    declared: &'a BTreeSet<IRI<A>>,
+    kind: NamedOWLEntityKind,
+) -> impl Iterator<Item = &'a IRI<A>> {
+    used.difference(declared)
+        .filter(move |i| to_built_in_entity(i) != Some(kind))
 }
 
 fn named<A: ForIRI>(i: &Individual<A>, inds: &mut BTreeSet<IRI<A>>) {

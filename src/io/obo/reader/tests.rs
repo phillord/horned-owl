@@ -70,6 +70,59 @@ fn streaming_sees_only_earlier_typedefs() {
     assert_ne!(streamed, read);
 }
 
+/// The IRIs `doc` declares as classes, object properties or data properties.
+fn declared(doc: &str) -> Vec<String> {
+    use crate::model::Component::*;
+    let (ont, _) = nom_read(doc).unwrap();
+    let mut iris: Vec<String> = ont
+        .iter()
+        .filter_map(|ac| match &ac.component {
+            DeclareClass(d) => Some(d.0.0.to_string()),
+            DeclareObjectProperty(d) => Some(d.0.0.to_string()),
+            DeclareDataProperty(d) => Some(d.0.0.to_string()),
+            _ => None,
+        })
+        .collect();
+    iris.sort();
+    iris
+}
+
+#[test]
+fn referenced_built_ins_are_not_declared() {
+    let doc = "ontology: http://example.org/o\n\
+               owl-axioms: Ontology(\
+               SubClassOf(<http://www.w3.org/2002/07/owl#Nothing> \
+               DataSomeValuesFrom(<http://www.w3.org/2002/07/owl#bottomDataProperty> \
+               <http://www.w3.org/2000/01/rdf-schema#Literal>))\
+               DataPropertyAssertion(<http://www.w3.org/2002/07/owl#topDataProperty> \
+               <http://example.org/o#i> \"x\"))\n\n\
+               [Term]\nid: A\nis_a: owl:Thing\n\
+               relationship: owl:topObjectProperty owl:Nothing\n\n\
+               [Typedef]\nid: r\nis_a: owl:bottomObjectProperty\n";
+    assert_eq!(
+        declared(doc),
+        ["http://example.org/o#A", "http://example.org/o#r"]
+    );
+}
+
+/// As the OWL API does, keep a declaration which the document states.
+#[test]
+fn stated_built_in_declarations_are_kept() {
+    let doc = "ontology: http://example.org/o\n\
+               owl-axioms: Ontology(\
+               Declaration(DataProperty(<http://www.w3.org/2002/07/owl#topDataProperty>)))\n\n\
+               [Term]\nid: owl:Thing\n\n\
+               [Typedef]\nid: owl:bottomObjectProperty\n";
+    assert_eq!(
+        declared(doc),
+        [
+            "http://www.w3.org/2002/07/owl#Thing",
+            "http://www.w3.org/2002/07/owl#bottomObjectProperty",
+            "http://www.w3.org/2002/07/owl#topDataProperty",
+        ]
+    );
+}
+
 mod writing {
     use super::*;
     use crate::io::{component_stream, prefix_stream};
