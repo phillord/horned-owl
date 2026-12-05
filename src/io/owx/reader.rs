@@ -28,6 +28,9 @@ where
     lax: bool,
     mapping: PrefixMapping,
     reader: NsReader<R>,
+    /// The root `xml:base`, which relative IRIs are appended to.
+    xml_base: Option<String>,
+    /// The `ontologyIRI` as written, used where there is no `xml:base`.
     base_iri: Option<String>,
     /// General entities declared in the internal DTD subset.
     entities: HashMap<String, String>,
@@ -64,6 +67,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                 build: config.build,
                 lax: config.lax,
                 mapping: PrefixMapping::default(),
+                xml_base: None,
                 base_iri: None,
                 entities: predefined_entities(),
                 bufs: Vec::new(),
@@ -111,6 +115,8 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                 (ref ns, Event::Start(ref e)) | (ref ns, Event::Empty(ref e)) if is_owl(ns) => {
                     match e.local_name().as_ref() {
                         b"Ontology" => {
+                            self.r.xml_base =
+                                get_attr_value_str(&self.r, e, b"xml:base")?.map(Cow::into_owned);
                             let s = get_attr_value_str(&self.r, e, b"ontologyIRI")?;
                             if let Some(s) = s {
                                 self.r.mapping.set_default(&s);
@@ -367,21 +373,45 @@ fn expand_curie_maybe<'a, A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     }
 }
 
-/// Like [`expand_curie_maybe`], except a fragment-only value (starting
-/// with `#`) is resolved against the ontology's base IRI rather than the
-/// CURIE default prefix. Mirrors the identical guard in `get_iri_value`
-/// (issue #212): the default/empty prefix may itself already end in
-/// `#`, which would otherwise double up when concatenated with a
-/// `#fragment` value (`prefix#` + `#fragment` = `prefix##fragment`).
-/// `get_iri_value` special-cases this for the `IRI="..."` *attribute*
-/// form; this does the same for the `<IRI>text</IRI>` *element content*
-/// form (see issue #226 -- the attribute path was fixed, this sibling
-/// path wasn't).
-fn expand_curie_or_base_maybe<'a, A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
+/// Whether `val` starts with an RFC 3986 scheme, so is not relative.
+fn has_scheme(val: &str) -> bool {
+    val.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// `xml:base` followed by `val`, if there is a base and `val` is relative:
+/// neither a scheme nor a CURIE with a declared prefix.
+///
+/// This is string concatenation, not RFC 3986 resolution, to match the OWL
+/// API, whose writer strips the base as a string prefix.
+fn join_xml_base<A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
+    r: &Read<A, R, B>,
+    val: &str,
+) -> Option<String> {
+    let base = r.xml_base.as_ref()?;
+    if has_scheme(val) || (val.contains(':') && r.mapping.expand_curie_string(val).is_ok()) {
+        None
+    } else {
+        Some(format!("{base}{val}"))
+    }
+}
+
+/// Resolve the value of an `IRI` attribute or `<IRI>` element.
+///
+/// A CURIE with a declared prefix is expanded, as older versions of the
+/// writer put them here. Without an `xml:base`, a `#fragment` is appended to
+/// the ontology IRI and other values go to the default prefix.
+fn resolve_iri<'a, A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     r: &mut Read<A, R, B>,
     val: Cow<'a, str>,
 ) -> Cow<'a, str> {
-    if val.starts_with('#')
+    if let Some(joined) = join_xml_base(r, &val) {
+        Cow::Owned(joined)
+    } else if val.starts_with('#')
         && let Some(base) = &r.base_iri
     {
         Cow::Owned(format!("{base}{val}"))
@@ -448,48 +478,38 @@ fn get_attr_value_str<'a, A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
         .transpose()
 }
 
-/// Returns, if present, the IRI for the given opening tag.
+/// Returns, if present, the IRI for the given opening tag, from either its
+/// `IRI` or its `abbreviatedIRI` attribute.
 fn get_iri_value<A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     r: &mut Read<A, R, B>,
     event: &BytesStart,
 ) -> Result<Option<IRI<A>>, HornedError> {
     if let Some(raw) = get_attr_value_str(r, event, b"IRI")? {
-        // Fragment-relative IRIs (starting with '#') must be resolved against the
-        // ontology base IRI, not the CURIE default: the empty prefix may end with '#',
-        // which would produce a doubled '##' when concatenated with a '#local' fragment.
-        let resolved: Cow<str> = if raw.starts_with('#') {
-            match &r.base_iri {
-                Some(base) => Cow::Owned(format!("{base}{raw}")),
-                None => expand_curie_maybe(r, raw),
-            }
-        } else {
-            expand_curie_maybe(r, raw)
-        };
+        let resolved = resolve_iri(r, raw);
         Ok(Some(r.build.as_ref().iri(resolved)))
     } else {
-        get_iri_value_for(r, event, b"abbreviatedIRI")
+        Ok(get_attr_value_str(r, event, b"abbreviatedIRI")?.map(|raw| {
+            let expanded = expand_curie_maybe(r, raw);
+            r.build.as_ref().iri(expanded)
+        }))
     }
 }
 
-/// Returns, if present, the IRI included in the given attribute for the given opening tag.
+/// Returns, if present, the IRI included in the given attribute for the given
+/// opening tag. For attributes holding a full or relative IRI, such as
+/// `datatypeIRI`.
 fn get_iri_value_for<A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     r: &mut Read<A, R, B>,
     event: &BytesStart,
     iri_attr: &[u8],
 ) -> Result<Option<IRI<A>>, HornedError> {
-    Ok(
-        // check for the attrib, if malformed return
-        get_attr_value_str(r, event, iri_attr)?
-            // or transform the some String
-            .map(|st| {
-                let x = expand_curie_maybe(r, st);
-                // Into an iri
-                r.build.as_ref().iri(
-                    // or a curie
-                    x,
-                )
-            }),
-    )
+    Ok(get_attr_value_str(r, event, iri_attr)?.map(|raw| {
+        let resolved = match join_xml_base(r, &raw) {
+            Some(joined) => Cow::Owned(joined),
+            None => expand_curie_maybe(r, raw),
+        };
+        r.build.as_ref().iri(resolved)
+    }))
 }
 
 fn decode_tag<A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
@@ -1705,11 +1725,16 @@ from_xml! {IRI, r, end,
                     {
                         return match seen {
                             true => {
-                                let expanded = expand_curie_or_base_maybe(r, Cow::Borrowed(text.as_str()));
-                                Ok(r.build.as_ref().iri(expanded))
+                                let val = Cow::Borrowed(text.as_str());
+                                let resolved = if end == b"AbbreviatedIRI" {
+                                    expand_curie_maybe(r, val)
+                                } else {
+                                    resolve_iri(r, val)
+                                };
+                                Ok(r.build.as_ref().iri(resolved))
                             }
                             // The empty relative IRI is the base itself.
-                            false if r.lax => match r.base_iri.clone() {
+                            false if r.lax => match r.xml_base.clone().or(r.base_iri.clone()) {
                                 Some(base) => Ok(r.build.as_ref().iri(base)),
                                 None => Ok(r.build.as_ref().iri("")),
                             },
@@ -1770,6 +1795,169 @@ pub mod test {
         <IRI></IRI>
     </AnnotationAssertion>
 </Ontology>"##;
+
+    /// A document whose `xml:base`, ontology IRI and default prefix all
+    /// differ, declaring one class per entry of `classes`.
+    fn declared_classes(root: &str, classes: &[&str], lax: bool) -> Vec<String> {
+        let body: String = classes
+            .iter()
+            .map(|c| format!("<Declaration><Class {c}/></Declaration>"))
+            .collect();
+        let doc = format!(
+            r##"<Ontology xmlns="http://www.w3.org/2002/07/owl#" {root}>
+                <Prefix name="" IRI="http://default.org/p#"/>
+                <Prefix name="ex" IRI="http://example.org/ex/"/>
+                {body}
+            </Ontology>"##
+        );
+        let b = Build::new_rc();
+        let mut config = ParserConfiguration::new(&b);
+        config.lax = lax;
+        let (ont, _): (SetOntology<RcStr>, _) = super::read(&mut doc.as_bytes(), config).unwrap();
+        let mut found: Vec<String> = ont
+            .iter()
+            .filter_map(|ac| match &ac.component {
+                Component::DeclareClass(d) => Some(d.0.0.to_string()),
+                _ => None,
+            })
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn sorted(iris: &[&str]) -> Vec<String> {
+        let mut iris: Vec<String> = iris.iter().map(|s| s.to_string()).collect();
+        iris.sort();
+        iris
+    }
+
+    const BASED: &str =
+        r#"xml:base="http://base.org/dir/doc" ontologyIRI="http://onto.org/o/name""#;
+
+    #[test]
+    fn relative_iri_is_appended_to_xml_base() {
+        for lax in [false, true] {
+            let found = declared_classes(
+                BASED,
+                &[
+                    r#"IRI="/abs""#,
+                    r#"IRI="rel""#,
+                    r##"IRI="#frag""##,
+                    r#"IRI="""#,
+                    r#"IRI="../up""#,
+                    r#"IRI="?q=1""#,
+                    r#"IRI="//host/p""#,
+                    r#"IRI=":undeclared/a:b""#,
+                    r#"IRI="a/b:c""#,
+                ],
+                lax,
+            );
+            // The default prefix is declared here, so `:...` is a CURIE.
+            let expected = sorted(&[
+                "http://base.org/dir/doc/abs",
+                "http://base.org/dir/docrel",
+                "http://base.org/dir/doc#frag",
+                "http://base.org/dir/doc",
+                "http://base.org/dir/doc../up",
+                "http://base.org/dir/doc?q=1",
+                "http://base.org/dir/doc//host/p",
+                "http://default.org/p#undeclared/a:b",
+                "http://base.org/dir/doca/b:c",
+            ]);
+            assert_eq!(found, expected);
+        }
+    }
+
+    #[test]
+    fn iri_with_a_scheme_or_declared_prefix_is_not_relative() {
+        for lax in [false, true] {
+            let found = declared_classes(
+                BASED,
+                &[
+                    r#"IRI="urn:u:1""#,
+                    r#"IRI="http://other.org/a""#,
+                    r#"IRI="ex:foo""#,
+                    r#"IRI=":bar""#,
+                    r#"abbreviatedIRI="ex:abbr""#,
+                    r#"abbreviatedIRI="bare""#,
+                    r##"abbreviatedIRI="#hash""##,
+                ],
+                lax,
+            );
+            let expected = sorted(&[
+                "urn:u:1",
+                "http://other.org/a",
+                "http://example.org/ex/foo",
+                "http://default.org/p#bar",
+                "http://example.org/ex/abbr",
+                "http://default.org/p#bare",
+                "http://default.org/p##hash",
+            ]);
+            assert_eq!(found, expected);
+        }
+    }
+
+    #[test]
+    fn relative_iri_without_xml_base() {
+        let found = declared_classes(
+            r#"ontologyIRI="http://onto.org/o""#,
+            &[r#"IRI="rel""#, r##"IRI="#frag""##],
+            false,
+        );
+        let expected = sorted(&["http://default.org/p#rel", "http://onto.org/o#frag"]);
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn xml_base_applies_to_every_iri_position() {
+        let doc = r##"<Ontology xmlns="http://www.w3.org/2002/07/owl#"
+                xml:base="http://base.org/" ontologyIRI="onto" versionIRI="version">
+            <Prefix name="" IRI="http://default.org/p#"/>
+            <Prefix name="ex" IRI="http://example.org/ex/"/>
+            <Import>imported</Import>
+            <AnnotationAssertion>
+                <AnnotationProperty IRI="p"/>
+                <IRI>subject</IRI>
+                <Literal datatypeIRI="type">v</Literal>
+            </AnnotationAssertion>
+            <AnnotationAssertion>
+                <AnnotationProperty IRI="p"/>
+                <AbbreviatedIRI>ex:s</AbbreviatedIRI>
+                <AbbreviatedIRI>bare</AbbreviatedIRI>
+            </AnnotationAssertion>
+        </Ontology>"##;
+        let (ont, _) = read_ok(&mut doc.as_bytes());
+        let b = Build::new_rc();
+
+        let id = ont.i().the_ontology_id_or_default();
+        assert_eq!(id.iri, Some(b.iri("http://base.org/onto")));
+        assert_eq!(id.viri, Some(b.iri("http://base.org/version")));
+        let import = ont.i().import().next().unwrap();
+        assert_eq!(import.0, b.iri("http://base.org/imported"));
+
+        let mut found: Vec<_> = ont
+            .i()
+            .annotation_assertion()
+            .map(|a| (a.subject.clone(), a.ann.av.clone()))
+            .collect();
+        found.sort();
+        let mut expected = vec![
+            (
+                b.iri("http://base.org/subject").into(),
+                Literal::Datatype {
+                    literal: "v".to_string(),
+                    datatype_iri: b.iri("http://base.org/type"),
+                }
+                .into(),
+            ),
+            (
+                b.iri("http://example.org/ex/s").into(),
+                b.iri("http://default.org/p#bare").into(),
+            ),
+        ];
+        expected.sort();
+        assert_eq!(found, expected);
+    }
 
     #[test]
     fn empty_iri_is_an_error_in_strict_mode() {
