@@ -342,9 +342,10 @@ mod grammar {
             ("x-private", true),
             ("i-klingon", true),
             ("art-lojban", true),
-            // The ordered choice takes `en-GB` and never reaches the irregular tag.
-            ("en-GB-oed", false),
-            ("sgn-BE-FR", false),
+            ("en-GB-oed", true),
+            ("sgn-BE-FR", true),
+            ("sgn-BE-NL", true),
+            ("sgn-CH-DE", true),
             ("en_US", false),
             ("en--US", false),
             ("en-", false),
@@ -365,6 +366,28 @@ mod grammar {
             assert_eq!(pest, ok, "pest on {s:?}");
             let ours = probe::language_tag_len(s) == Some(s.len());
             assert_eq!(ours, ok, "nom on {s:?}");
+        }
+    }
+
+    #[test]
+    fn language_tag_irregular_boundary() {
+        for (s, len) in [
+            ("en-GB-oed)", 9),
+            ("sgn-BE-FR ", 9),
+            ("en-GB-oedipus", 13),
+            ("en-GB-oed-x-a", 5),
+            ("en-GB-oed-", 5),
+            ("sgn-BE-FRA", 6),
+            ("sgn-CH-DE-1996", 6),
+            ("zh-min-nan", 10),
+        ] {
+            let doc = format!("@{s}");
+            let pest = OwlFunctionalLexer::lex(Rule::LanguageTag, &doc)
+                .ok()
+                .and_then(|mut p| p.next())
+                .map(|p| p.as_str().len() - 1);
+            assert_eq!(pest, Some(len), "pest on {s:?}");
+            assert_eq!(probe::language_tag_len(s), Some(len), "nom on {s:?}");
         }
     }
 }

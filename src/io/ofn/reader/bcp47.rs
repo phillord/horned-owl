@@ -129,7 +129,11 @@ fn lang_tag(s: &str, i: usize) -> Idx {
     Some(opt_dash(s, i, private_use))
 }
 
-fn grand_fathered(s: &str, i: usize) -> Idx {
+fn one_of(s: &str, i: usize, tags: &[&str]) -> Idx {
+    tags.iter().find_map(|t| lit(s, i, t))
+}
+
+fn irregular(s: &str, i: usize) -> Idx {
     const TAGS: &[&str] = &[
         "en-GB-oed",
         "i-ami",
@@ -148,6 +152,12 @@ fn grand_fathered(s: &str, i: usize) -> Idx {
         "sgn-BE-FR",
         "sgn-BE-NL",
         "sgn-CH-DE",
+    ];
+    one_of(s, i, TAGS)
+}
+
+fn regular(s: &str, i: usize) -> Idx {
+    const TAGS: &[&str] = &[
         "art-lojban",
         "cel-gaulish",
         "no-bok",
@@ -158,13 +168,23 @@ fn grand_fathered(s: &str, i: usize) -> Idx {
         "zh-min-nan",
         "zh-xiang",
     ];
-    TAGS.iter().find_map(|t| lit(s, i, t))
+    one_of(s, i, TAGS)
+}
+
+fn grand_fathered(s: &str, i: usize) -> Idx {
+    irregular(s, i).or_else(|| regular(s, i))
+}
+
+/// `irregular ~ !(ASCII_ALPHANUMERIC | "-")`
+fn whole_irregular(s: &str, i: usize) -> Idx {
+    irregular(s, i).and_then(|j| not(s, j, |b| alnum(b) || *b == b'-'))
 }
 
 /// The length of the language tag at the start of `s`, as `BCP47_LanguageTag`
 /// would match it.
 pub fn language_tag_len(s: &str) -> Option<usize> {
-    lang_tag(s, 0)
+    whole_irregular(s, 0)
+        .or_else(|| lang_tag(s, 0))
         .or_else(|| private_use(s, 0))
         .or_else(|| grand_fathered(s, 0))
 }

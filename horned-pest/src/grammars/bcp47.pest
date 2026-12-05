@@ -1,7 +1,14 @@
 // Annex III: Language Tag Grammar from BCP 47
 // (source: https://www.rfc-editor.org/bcp/bcp47.txt)
 
-BCP47_LanguageTag = ${ BCP47_LangTag | BCP47_PrivateUse | BCP47_GrandFathered }
+// An irregular tag standing alone is tried first, as BCP47_LangTag would match
+// only the start of some, e.g. `en-GB` of `en-GB-oed`.
+BCP47_LanguageTag = ${
+    BCP47_Irregular ~ !(ASCII_ALPHANUMERIC | "-")
+  | BCP47_LangTag
+  | BCP47_PrivateUse
+  | BCP47_GrandFathered
+}
 BCP47_LangTag     = ${
     BCP47_Language ~ ("-" ~ BCP47_Script)? ~ ("-" ~ BCP47_Region)? ~ ("-" ~ BCP47_Variant)* ~ ("-" ~ BCP47_Extension)* ~ ("-" ~ BCP47_PrivateUse)?
 }
