@@ -71,6 +71,9 @@ struct State<A: ForIRI> {
     no_id: std::collections::BTreeSet<String>,
     /// The kind each entity's clauses were written under.
     written_kind: BTreeMap<String, Kind>,
+    /// Entities with an id whose stanza has no clause yet. It is written
+    /// last, as the declaration that gives its kind may not have arrived.
+    pending: std::collections::BTreeSet<String>,
     header: Vec<String>,
     unhandled: Vec<AnnotatedComponent<A>>,
 }
@@ -136,6 +139,7 @@ impl<A: ForIRI> State<A> {
             dirty: Default::default(),
             no_id: Default::default(),
             written_kind: BTreeMap::new(),
+            pending: Default::default(),
             header: Vec::new(),
             unhandled: Vec::new(),
         }
@@ -302,24 +306,16 @@ impl<A: ForIRI> State<A> {
     ) where
         A: 'a,
     {
-        let key_of = |iri: &str| -> Option<(Kind, String)> {
-            let id = self.ids.get(iri)?;
-            let kind = *self.kinds.get(iri).unwrap_or(&Kind::Term);
-            Some((kind, id.clone()))
-        };
-
         // Every entity with an oboInOwl:id is a stanza, even one with no further
-        // clauses (e.g. a `[Typedef]` that is just an id) — pre-create it so a bare
-        // stanza is not dropped when the clause loop finds nothing to attach.
+        // clauses (e.g. a `[Typedef]` that is just an id), so note it in case
+        // the clause loop finds nothing to attach.
         for iri in fresh {
-            let id = &self.ids[iri];
-            let kind = *self.kinds.get(iri).unwrap_or(&Kind::Term);
-            stanzas.entry((kind, id.clone())).or_insert_with(|| Stanza {
-                id: id.clone(),
-                clauses: Vec::new(),
-            });
+            if !self.written_kind.contains_key(iri) {
+                self.pending.insert(iri.clone());
+            }
         }
 
+        let key_of = |iri: &str| self.key_of(iri);
         let cz = |iri: &str| self.cz(iri);
         let mut header = Vec::new();
         // Anything neither attached to a stanza nor emitted as a header line has
@@ -391,7 +387,29 @@ impl<A: ForIRI> State<A> {
         self.header.extend(header);
         self.unhandled.extend(unhandled);
         self.no_id.extend(no_id);
-        self.written_kind.extend(written);
+        for (iri, kind) in written {
+            self.pending.remove(&iri);
+            self.written_kind.insert(iri, kind);
+        }
+    }
+
+    /// The stanza of an entity with an id.
+    fn key_of(&self, iri: &str) -> Option<(Kind, String)> {
+        let id = self.ids.get(iri)?;
+        let kind = *self.kinds.get(iri).unwrap_or(&Kind::Term);
+        Some((kind, id.clone()))
+    }
+
+    /// Add the stanzas that never had a clause.
+    fn add_pending(&mut self, stanzas: &mut BTreeMap<(Kind, String), Stanza>) {
+        for iri in std::mem::take(&mut self.pending) {
+            if let Some(key) = self.key_of(&iri) {
+                stanzas.entry(key.clone()).or_insert_with(|| Stanza {
+                    id: key.1,
+                    clauses: Vec::new(),
+                });
+            }
+        }
     }
 
     /// The header lines, sorted and without repeats: the lines collected,
@@ -463,6 +481,7 @@ pub fn write<A: ForIRI, AA: ForIndex<A>, W: Write>(
     let fresh = state.refresh_ids();
     let mut stanzas = BTreeMap::new();
     state.process(ont.iter(), &fresh, &mut stanzas);
+    state.add_pending(&mut stanzas);
     for h in state.take_header()? {
         writeln!(write, "{h}")?;
     }
@@ -578,9 +597,10 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, W: Write>(
     let mut flush_held = |write: &mut W,
                           mapping: &PrefixMapping,
                           state: &mut Option<State<A>>,
-                          held: &mut Vec<AnnotatedComponent<A>>|
+                          held: &mut Vec<AnnotatedComponent<A>>,
+                          last: bool|
      -> Result<(), HornedError> {
-        let text = flush(mapping, state, held)?;
+        let text = flush(mapping, state, held, last)?;
         let st = state.as_mut().expect("flush sets the state");
         match &config.mode {
             StreamMode::Spool { dir } => {
@@ -643,7 +663,7 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, W: Write>(
                 } else {
                     let last = held.last().and_then(|h| subject_iri(&h.component));
                     if in_stanzas && chunk_is_full(held.len(), chunk, last, &ac.component) {
-                        flush_held(&mut write, &mapping, &mut state, &mut held)?;
+                        flush_held(&mut write, &mapping, &mut state, &mut held, false)?;
                     }
                     in_stanzas = true;
                 }
@@ -651,7 +671,7 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, W: Write>(
             }
         }
     }
-    flush_held(&mut write, &mapping, &mut state, &mut held)?;
+    flush_held(&mut write, &mapping, &mut state, &mut held, true)?;
     if let Some(st) = state.as_mut() {
         if !header_out {
             for h in st.take_header()? {
@@ -672,6 +692,7 @@ fn flush<A: ForIRI>(
     mapping: &PrefixMapping,
     state: &mut Option<State<A>>,
     held: &mut Vec<AnnotatedComponent<A>>,
+    last: bool,
 ) -> Result<Vec<u8>, HornedError> {
     let st = state.get_or_insert_with(|| {
         let iri = held.iter().rev().find_map(|p| ontology_iri(&p.component));
@@ -683,6 +704,9 @@ fn flush<A: ForIRI>(
     let fresh = st.refresh_ids();
     let mut stanzas = BTreeMap::new();
     st.process(held.iter(), &fresh, &mut stanzas);
+    if last {
+        st.add_pending(&mut stanzas);
+    }
     held.clear();
     let mut text = Vec::new();
     write_stanzas(&mut text, stanzas)?;
@@ -1401,6 +1425,37 @@ mod tests {
             out.contains("id: GO:0000001\nname: imported label"),
             "{out}"
         );
+    }
+
+    /// A declaration may arrive in a later chunk than the entity's id, so a
+    /// stanza with no clause waits for it.
+    #[test]
+    fn streamed_declaration_after_id_gives_a_typedef() {
+        use crate::io::StreamComponent;
+        use crate::model::*;
+        let b = Build::new_rc();
+        let iri = "http://purl.obolibrary.org/obo/BFO_0000050";
+        let id: AnnotatedComponent<RcStr> = AnnotationAssertion {
+            subject: AnnotationSubject::IRI(b.iri(iri)),
+            ann: Annotation {
+                ap: b.annotation_property("http://www.geneontology.org/formats/oboInOwl#id"),
+                av: AnnotationValue::Literal(Literal::Simple {
+                    literal: "BFO:0000050".to_string(),
+                }),
+                ann: Default::default(),
+            },
+        }
+        .into();
+        let declaration = DeclareObjectProperty(b.object_property(iri)).into();
+        // Between them, so that the two fall in different chunks.
+        let other = DeclareClass(b.class("http://purl.obolibrary.org/obo/GO_0000001")).into();
+        let items = [id, other, declaration].map(|ac| Ok(StreamComponent::Component(ac)));
+        let out = String::from_utf8(
+            super::write_stream_chunked(Vec::new(), items.into_iter(), 1).unwrap(),
+        )
+        .unwrap();
+        assert!(out.contains("[Typedef]\nid: BFO:0000050"), "{out}");
+        assert!(!out.contains("[Term]"), "{out}");
     }
 
     /// An annotation property with no oboInOwl:id reads back as one, not as
