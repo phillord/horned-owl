@@ -956,6 +956,17 @@ fn clause_lines<A: ForIRI>(
                 vec![]
             }
         }
+        Component::DisjointObjectProperties(d) if d.0.len() == 2 => {
+            if let (OPE::ObjectProperty(a), OPE::ObjectProperty(b)) = (&d.0[0], &d.0[1]) {
+                let quals = qualifiers(ac, &[], cz);
+                vec![(
+                    a.0.as_ref().to_string(),
+                    format!("disjoint_from: {}{quals}", cz(b.0.as_ref())),
+                )]
+            } else {
+                vec![]
+            }
+        }
         Component::SubObjectPropertyOf(s) => {
             use crate::model::SubObjectPropertyExpression as SOPE;
             if let (
@@ -1763,6 +1774,25 @@ mod tests {
         // and the written form uses `alt_id:`, not property_value
         let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
         assert!(text.contains("alt_id: GO:0002"), "got:\n{text}");
+    }
+
+    /// `disjoint_from:` in a `[Typedef]` is a DisjointObjectProperties axiom.
+    #[test]
+    fn typedef_disjoint_from_round_trips() {
+        let doc = "format-version: 1.2\nontology: t\n\n\
+                   [Typedef]\nid: r\ndisjoint_from: s {comment=\"why\"}\n";
+        let a = read(doc);
+        assert!(a.iter().any(|ac| matches!(
+            &ac.component,
+            crate::model::Component::DisjointObjectProperties(d) if d.0.len() == 2 && !ac.ann.is_empty()
+        )));
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> = a.clone().into();
+        let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        assert!(
+            text.contains("disjoint_from: s {comment=\"why\"}"),
+            "got:\n{text}"
+        );
+        assert_eq!(axioms(&a), axioms(&read(&text)));
     }
 
     /// A `def:`'s dbxref is usually a literal id string, but a source can

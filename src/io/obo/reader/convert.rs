@@ -679,6 +679,19 @@ fn typedef<A: ForIRI>(
                     ));
                 }
             }
+            Tag::DisjointFrom => {
+                if let Some(other) = val0 {
+                    out.push(component_ann(
+                        DisjointObjectProperties(vec![
+                            ObjectPropertyExpression::ObjectProperty(ObjectProperty(iri.clone())),
+                            ObjectPropertyExpression::ObjectProperty(ObjectProperty(
+                                ctx.expand_rel(other),
+                            )),
+                        ]),
+                        qa,
+                    ));
+                }
+            }
             Tag::InverseOf => {
                 if let Some(other) = val0 {
                     out.push(component_ann(

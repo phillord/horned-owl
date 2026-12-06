@@ -509,6 +509,11 @@ impl<A: ForIRI> Finalizer<A> {
                     }
                 }
             }
+            Component::DisjointObjectProperties(d) => {
+                for o in &d.0 {
+                    op_of(o, ops);
+                }
+            }
             Component::InverseObjectProperties(a) => {
                 ops.insert(a.0.0.clone());
                 ops.insert(a.1.0.clone());

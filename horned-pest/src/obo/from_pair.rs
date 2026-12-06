@@ -25,12 +25,12 @@ use horned_owl::model::{
     AnnotatedComponent, Annotation, AnnotationAssertion, AnnotationSet, AnnotationSubject,
     AnnotationValue, AsymmetricObjectProperty, Build, ClassAssertion, ClassExpression, Component,
     DeclareAnnotationProperty, DeclareClass, DeclareNamedIndividual, DeclareObjectProperty,
-    DisjointClasses, EquivalentClasses, ForIRI, FunctionalObjectProperty, IRI, Import, Individual,
-    InverseFunctionalObjectProperty, InverseObjectProperties, Literal, NamedIndividual,
-    ObjectProperty, ObjectPropertyAssertion, ObjectPropertyDomain, ObjectPropertyExpression,
-    ObjectPropertyRange, OntologyID, ReflexiveObjectProperty, SubAnnotationPropertyOf, SubClassOf,
-    SubObjectPropertyExpression, SubObjectPropertyOf, SymmetricObjectProperty,
-    TransitiveObjectProperty,
+    DisjointClasses, DisjointObjectProperties, EquivalentClasses, ForIRI, FunctionalObjectProperty,
+    IRI, Import, Individual, InverseFunctionalObjectProperty, InverseObjectProperties, Literal,
+    NamedIndividual, ObjectProperty, ObjectPropertyAssertion, ObjectPropertyDomain,
+    ObjectPropertyExpression, ObjectPropertyRange, OntologyID, ReflexiveObjectProperty,
+    SubAnnotationPropertyOf, SubClassOf, SubObjectPropertyExpression, SubObjectPropertyOf,
+    SymmetricObjectProperty, TransitiveObjectProperty,
 };
 
 // --- namespaces the OBO→OWL mapping relies on ------------------------------
@@ -691,6 +691,19 @@ fn typedef_to_components<A: ForIRI>(
                             )),
                             sup: ope(ctx, sup),
                         },
+                        qa,
+                    ));
+                }
+            }
+            Rule::DisjointFromTag => {
+                if let Some(other) = val(0) {
+                    out.push(component_ann(
+                        DisjointObjectProperties(vec![
+                            ObjectPropertyExpression::ObjectProperty(ObjectProperty(iri.clone())),
+                            ObjectPropertyExpression::ObjectProperty(ObjectProperty(
+                                ctx.expand_rel(other),
+                            )),
+                        ]),
                         qa,
                     ));
                 }
