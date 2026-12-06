@@ -1053,7 +1053,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
 
     /// Move the triples of a blank node `owl:Ontology` into `simple`,
     /// so that its imports and annotations are found like those of a
-    /// named ontology. Does nothing if the input names an ontology.
+    /// named ontology. Does nothing if the input names an ontology. Blank ontology nodes with
+    /// identical triples are merged.
     fn extract_anonymous_ontology(&mut self) {
         let named = self.simple.iter().any(|t| {
             matches!(
@@ -1065,11 +1066,53 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             return;
         }
 
-        let key = self.bnode.iter().find_map(|(k, v)| {
-            v.iter()
-                .any(|t| matches!(t, [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Ontology)]))
-                .then(|| k.clone())
-        });
+        let is_ontology_type =
+            |t: &[Term<A>; 3]| matches!(t, [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Ontology)]);
+        let mut keys: Vec<(u64, BNode<A>)> = self
+            .bnode
+            .iter()
+            .filter(|(_, v)| v.iter().any(is_ontology_type))
+            .map(|(k, v)| (v.1, k.clone()))
+            .collect();
+        keys.sort();
+        let key = keys.first().map(|(_, k)| k.clone());
+
+        // Some writers give an annotated ontology annotation a second
+        // blank ontology node, with the same triples, as its
+        // `owl:annotatedSource`. Both stand for the one ontology.
+        if let Some(key) = &key {
+            let body = |v: &VPosTriple<A>| -> Vec<[Term<A>; 2]> {
+                v.iter().map(|[_, p, o]| [p.clone(), o.clone()]).collect()
+            };
+            let canonical = body(&self.bnode[key]);
+            let duplicates: Vec<BNode<A>> = keys
+                .iter()
+                .skip(1)
+                .filter(|(_, k)| body(&self.bnode[k]) == canonical)
+                .map(|(_, k)| k.clone())
+                .collect();
+            if !duplicates.is_empty() {
+                let canonical_term = Term::BNode(key.clone());
+                let dup_terms: Vec<Term<A>> =
+                    duplicates.iter().map(|k| Term::BNode(k.clone())).collect();
+                for k in &duplicates {
+                    self.bnode.remove(k);
+                }
+                let rewrite = |t: &mut [Term<A>; 3]| {
+                    for term in t.iter_mut() {
+                        if dup_terms.contains(term) {
+                            *term = canonical_term.clone();
+                        }
+                    }
+                };
+                for t in self.simple.iter_mut() {
+                    rewrite(t.triple_mut());
+                }
+                for v in self.bnode.values_mut() {
+                    v.0.iter_mut().for_each(rewrite);
+                }
+            }
+        }
 
         if let Some(key) = key {
             let triples = self.bnode.remove(&key).unwrap();
@@ -4334,6 +4377,17 @@ mod test {
     ) {
         let stem = resource.file_stem().unwrap().to_str().unwrap();
         compare_two(&format!("ambiguous/{stem}"), &format!("ambiguous/{stem}"));
+    }
+
+    /// OWL API writes two blank ontology nodes for an anonymous ontology
+    /// with an annotated ontology annotation; the result must not depend
+    /// on hash order.
+    #[test]
+    fn anonymous_annotated_ontology_annotation_is_deterministic() {
+        let name = "ambiguous/anonymous-ontology-annotation-with-annotation";
+        for _ in 0..20 {
+            compare_two(name, name);
+        }
     }
 
     #[rstest]
