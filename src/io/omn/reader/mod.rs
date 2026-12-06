@@ -11,6 +11,8 @@ use crate::error::HornedError;
 use crate::io::StreamComponent;
 use crate::io::ofn::reader::error::{Origin, PErr, too_deep_message};
 use crate::model::*;
+use crate::ontology::declaration_mapped::DeclarationMappedIndex;
+use crate::ontology::indexed::ForIndex;
 
 mod convert;
 mod stream;
@@ -34,13 +36,55 @@ pub fn read<
     O: MutableOntology<A> + Ontology<A> + Default,
     R: BufRead,
 >(
+    bufread: R,
+    config: crate::io::ParserConfiguration<A, B>,
+) -> Result<(O, PrefixMapping), HornedError> {
+    read_declared(bufread, config, Declarations::default())
+}
+
+/// As [`read`], taking the data properties and datatypes declared in
+/// `imports` to be declared here too.
+pub(crate) fn read_with_imports<
+    A: ForIRI,
+    AA: ForIndex<A>,
+    B: AsRef<Build<A>>,
+    O: MutableOntology<A> + Ontology<A> + Default,
+    R: BufRead,
+>(
+    bufread: R,
+    config: crate::io::ParserConfiguration<A, B>,
+    imports: &[&DeclarationMappedIndex<A, AA>],
+) -> Result<(O, PrefixMapping), HornedError> {
+    let mut decls = Declarations::default();
+    for index in imports {
+        for (iri, kinds) in index.iter_all_kinds() {
+            if kinds.contains(&NamedEntityKind::DataProperty) {
+                decls.data_props.insert(iri.clone());
+            }
+            if kinds.contains(&NamedEntityKind::Datatype) {
+                decls.datatypes.insert(iri.clone());
+            }
+        }
+    }
+    read_declared(bufread, config, decls)
+}
+
+fn read_declared<
+    A: ForIRI,
+    B: AsRef<Build<A>>,
+    O: MutableOntology<A> + Ontology<A> + Default,
+    R: BufRead,
+>(
     mut bufread: R,
     config: crate::io::ParserConfiguration<A, B>,
+    mut decls: Declarations<A>,
 ) -> Result<(O, PrefixMapping), HornedError> {
     let mut doc = String::new();
     crate::io::skip_bom(&mut bufread)?;
     bufread.read_to_string(&mut doc)?;
-    let decls = stream::prescan(&doc, config.build.as_ref());
+    let own = stream::prescan(&doc, config.build.as_ref());
+    decls.data_props.extend(own.data_props);
+    decls.datatypes.extend(own.datatypes);
     let mut reader = Reader::new(std::io::empty(), config)
         .with_text(doc)
         .with_declarations(decls);

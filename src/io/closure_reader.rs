@@ -1,7 +1,6 @@
 use crate::error::HornedError;
 use crate::io::IncompleteParse;
 use crate::io::InputFormat;
-#[cfg(test)]
 use crate::io::ParserConfiguration;
 use crate::io::RDFParserConfiguration;
 use crate::io::rdf::reader::KindEvidence;
@@ -39,8 +38,16 @@ fn in_document(e: HornedError, doc: &str) -> HornedError {
 enum Entry<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> {
     /// Imports and declarations parsed; axioms await `finish_parse`.
     Rdf(OntologyParser<A, AA, O, B>),
-    /// Any other format: read completely in one go.
-    Done(O),
+    /// Any other format: read completely in one go. Manchester Syntax
+    /// keeps its text, to be read again once its imports are known.
+    Done(O, Option<Source<A>>),
+}
+
+/// A Manchester Syntax document that is read again with the
+/// declarations of its imports closure.
+struct Source<A: ForIRI> {
+    text: String,
+    doc: IRI<A>,
 }
 
 impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entry<A, AA, O, B> {
@@ -48,14 +55,14 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
     fn declaration_index(&self) -> &DeclarationMappedIndex<A, AA> {
         match self {
             Entry::Rdf(p) => <O as AsRef<DeclarationMappedIndex<A, AA>>>::as_ref(p.ontology_ref()),
-            Entry::Done(o) => <O as AsRef<DeclarationMappedIndex<A, AA>>>::as_ref(o),
+            Entry::Done(o, _) => <O as AsRef<DeclarationMappedIndex<A, AA>>>::as_ref(o),
         }
     }
 
     fn mut_ontology_ref(&mut self) -> &mut O {
         match self {
             Entry::Rdf(p) => p.mut_ontology_ref(),
-            Entry::Done(o) => o,
+            Entry::Done(o, _) => o,
         }
     }
 
@@ -65,7 +72,11 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
         imported: &KindEvidenceIndex<A>,
         closure: &HashSet<usize>,
         ic: &[&DeclarationMappedIndex<A, AA>],
-    ) -> Result<(), HornedError> {
+        config: &ParserConfiguration<A, B>,
+    ) -> Result<(), HornedError>
+    where
+        B: Clone,
+    {
         match self {
             Entry::Rdf(p) => {
                 let evidence = match evidence {
@@ -74,15 +85,23 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
                 };
                 p.complete_parse(evidence, imported, closure, ic)
             }
+            Entry::Done(o, Some(source)) if !ic.is_empty() => {
+                let bytes = &mut source.text.as_bytes();
+                let (mut read, _): (O, _) =
+                    crate::io::omn::reader::read_with_imports(bytes, config.clone(), ic)?;
+                read.insert(DocIRI(source.doc.clone()));
+                *o = read;
+                Ok(())
+            }
             // Nothing is left to resolve.
-            Entry::Done(_) => Ok(()),
+            Entry::Done(..) => Ok(()),
         }
     }
 
     fn into_ontology_and_incomplete(self) -> (O, IncompleteParse<A>) {
         match self {
             Entry::Rdf(p) => p.as_ontology_and_incomplete(),
-            Entry::Done(o) => (o, IncompleteParse::default()),
+            Entry::Done(o, _) => (o, IncompleteParse::default()),
         }
     }
 }
@@ -269,7 +288,11 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
             }
             format => {
                 let (o, imports) = self.read_complete(&s, format)?;
-                Ok((Entry::Done(o), imports))
+                let source = (format == InputFormat::OMN).then(|| Source {
+                    text: s.clone(),
+                    doc: doc.clone(),
+                });
+                Ok((Entry::Done(o, source), imports))
             }
         })();
         let (mut entry, imports) = parsed.map_err(|e: HornedError| {
@@ -488,7 +511,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
                 let importers = p.evidence_for_importers(&own);
                 Ok(Some((own, importers)))
             }
-            Entry::Done(_) => Ok(None),
+            Entry::Done(..) => Ok(None),
         })?;
         if let Some((own, importers)) = evidence.flatten() {
             let number = self.evidence.len();
@@ -525,8 +548,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
             .collect();
         // Also out of the struct while `entries` is modified.
         let imported = std::mem::take(&mut self.imported_evidence);
+        let config = self.config.common.clone();
         let result = self.with_imports(iri, &imports, |entry, declarations| {
-            entry.finish_parse(own, &imported, &closure, declarations)
+            entry.finish_parse(own, &imported, &closure, declarations, &config)
         });
         self.imported_evidence = imported;
 
