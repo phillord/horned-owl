@@ -15,7 +15,7 @@ define build_template
 endef
 
 ## Exclude these because they will be generated when something else imports them
-EXCLUDE=ontology.clj other.clj other-property.clj save.clj swrl_rule_support.clj
+EXCLUDE=ontology.clj oml.clj other.clj other-property.clj save.clj swrl_rule_support.clj
 
 PREQ=$(wildcard *.clj)
 PREQ_EXC=$(filter-out $(EXCLUDE),$(PREQ))

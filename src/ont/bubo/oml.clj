@@ -19,7 +19,8 @@
   (cc/let [markers (oml-markers)
            change (cc/fn [f]
                     (cc/doseq [m markers]
-                      (.applyChange (owl-ontology-manager) (f o m))))]
+                      (.applyChange (owl-ontology-manager) (f (get-current-ontology) m))))]
+    (.mkdirs (java.io.File. "../oml-annotated"))
     (change #(AddOntologyAnnotation. %1 %2))
     (try
       (save-one "oml-annotated" ".ttl" :ttl)
