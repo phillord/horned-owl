@@ -3,7 +3,7 @@ use clap::Arg;
 use clap::ArgMatches;
 
 use horned_bin::{
-    config::{imports, parser_config},
+    config::{imports, parser_config, with_catalog},
     input,
 };
 
@@ -36,8 +36,11 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
     let input = matches.value_of("INPUT").unwrap();
 
     let b = Build::new();
-    let res = input::open(input, &parser_config(matches, &b))?
-        .parse(parser_config(matches, &b), imports(matches))?;
+    let opened = input::open(input, &parser_config(matches, &b))?;
+    let res = opened.parse(
+        with_catalog(matches, &opened, parser_config(matches, &b))?,
+        imports(matches),
+    )?;
 
     match res {
         horned_owl::io::ParserOutput::OFNParser(so, pm) => {

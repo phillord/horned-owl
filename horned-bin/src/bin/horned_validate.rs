@@ -3,7 +3,7 @@ use clap::Arg;
 use clap::ArgMatches;
 
 use horned_bin::{
-    config::{imports, parser_config},
+    config::{imports, parser_config, with_catalog},
     input,
 };
 
@@ -35,8 +35,12 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         .ok_or_else(horned_bin::error::error_missing_input)?;
 
     let b = Build::new();
-    let incomplete = input::open(input, &parser_config(matches, &b))?
-        .parse(parser_config(matches, &b), imports(matches))?
+    let opened = input::open(input, &parser_config(matches, &b))?;
+    let incomplete = opened
+        .parse(
+            with_catalog(matches, &opened, parser_config(matches, &b))?,
+            imports(matches),
+        )?
         .decompose()
         .2;
 

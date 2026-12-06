@@ -3,7 +3,7 @@ use clap::Arg;
 use clap::ArgMatches;
 
 use horned_bin::{
-    config::{imports, parser_config},
+    config::{imports, parser_config, with_catalog},
     input,
     naming::name,
     summary::summarize,
@@ -40,7 +40,10 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
     let b = Build::new();
     let config = parser_config(matches, &b);
     let input = input::open(input, &config)?;
-    let parsed = input.parse(config.clone(), imports(matches))?;
+    let parsed = input.parse(
+        with_catalog(matches, &input, config.clone())?,
+        imports(matches),
+    )?;
     let resource_type = parsed.resource_type();
     let rdf_format = with_detected_rdf_format(input.path(), config.into()).format;
     let (ont, p, i) = parsed.decompose();

@@ -586,8 +586,10 @@ pub mod config {
     use clap::App;
     use clap::ArgAction;
     use clap::ArgMatches;
+    use horned_owl::error::HornedError;
     use horned_owl::io::{InputFormat, ParserConfiguration};
     use horned_owl::model::{Build, ForIRI};
+    use std::path::PathBuf;
 
     /// Add parser-config options as *global* args on the unified `horned`
     /// binary's top-level App (see `horned.rs`) -- with `global(true)`,
@@ -638,6 +640,27 @@ pub mod config {
                 ),
         )
         .arg(
+            clap::arg!(--"catalog" <FILE>)
+                .required(false)
+                .global(true)
+                .value_parser(clap::value_parser!(std::path::PathBuf))
+                .help(
+                    "Resolve owl:imports through this OASIS XML catalog. Without it, \
+                     a catalog-v001.xml in the same directory as a local input file \
+                     is used if present",
+                ),
+        )
+        .arg(
+            clap::arg!(--"no-catalog")
+                .required(false)
+                .global(true)
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Do not look for a catalog-v001.xml beside the input file \
+                     (a catalog given with --catalog is still used)",
+                ),
+        )
+        .arg(
             clap::arg!(--"input-format" <FORMAT>)
                 .required(false)
                 .global(true)
@@ -659,6 +682,47 @@ pub mod config {
             .flatten()
             .copied()
             .unwrap_or(false)
+    }
+
+    /// The catalog `matches` asks for, for the document `input`: the file
+    /// named by `--catalog`, else a `catalog-v001.xml` in the directory of a
+    /// local `input` (as ROBOT does) unless `--no-catalog` is given. A
+    /// catalog that is named or found but cannot be read is an error.
+    pub fn catalog(
+        matches: &ArgMatches,
+        input: &crate::input::Input,
+    ) -> Result<Option<std::rc::Rc<horned_catalog::Catalog>>, HornedError> {
+        let path = match matches.try_get_one::<PathBuf>("catalog").ok().flatten() {
+            Some(path) => path.clone(),
+            None => {
+                let disabled = matches
+                    .try_get_one::<bool>("no-catalog")
+                    .ok()
+                    .flatten()
+                    .copied()
+                    .unwrap_or(false);
+                match input.discover_catalog() {
+                    Some(path) if !disabled => path,
+                    _ => return Ok(None),
+                }
+            }
+        };
+
+        horned_catalog::Catalog::from_path(&path)
+            .map(|c| Some(std::rc::Rc::new(c)))
+            .map_err(|e| {
+                HornedError::CommandError(format!("Cannot read catalog {}: {e}", path.display()))
+            })
+    }
+
+    /// `config` with the catalog that [`catalog`] chooses for `input`.
+    pub fn with_catalog<A: ForIRI, B: AsRef<Build<A>>>(
+        matches: &ArgMatches,
+        input: &crate::input::Input,
+        mut config: ParserConfiguration<A, B>,
+    ) -> Result<ParserConfiguration<A, B>, HornedError> {
+        config.catalog = catalog(matches, input)?;
+        Ok(config)
     }
 
     /// `lax`/`remote-body-limit`/`local-only` are only registered on the

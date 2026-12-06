@@ -3,7 +3,7 @@ use clap::Arg;
 use clap::ArgMatches;
 
 use horned_bin::{
-    config::{imports, parser_config},
+    config::{imports, parser_config, with_catalog},
     input,
     naming::name,
     summary::summarize,
@@ -48,11 +48,16 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         .value_of("INPUT-B")
         .ok_or_else(|| HornedError::CommandError("A file name must be specified".to_string()))?;
 
-    let (ont_a, p_a, i_a) = input::open(input_a, &config)?
-        .parse(config.clone(), imports(matches))?
+    let opened_a = input::open(input_a, &config)?;
+    let (ont_a, p_a, i_a) = opened_a
+        .parse(
+            with_catalog(matches, &opened_a, config.clone())?,
+            imports(matches),
+        )?
         .decompose();
-    let (ont_b, p_b, i_b) = input::open(input_b, &config)?
-        .parse(config, imports(matches))?
+    let opened_b = input::open(input_b, &config)?;
+    let (ont_b, p_b, i_b) = opened_b
+        .parse(with_catalog(matches, &opened_b, config)?, imports(matches))?
         .decompose();
 
     let summary_a = summarize(ont_a);

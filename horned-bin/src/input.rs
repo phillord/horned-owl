@@ -102,6 +102,17 @@ impl Input {
         &self.path
     }
 
+    /// The `catalog-v001.xml` beside a local document, if there is one.
+    /// A fetched document has none.
+    pub fn discover_catalog(&self) -> Option<PathBuf> {
+        if self.remote.is_some() || self.path.extension().is_some_and(|e| e == "oml") {
+            return None;
+        }
+        let dir = self.path.parent().filter(|d| !d.as_os_str().is_empty());
+        let catalog = dir.unwrap_or(Path::new(".")).join("catalog-v001.xml");
+        catalog.is_file().then_some(catalog)
+    }
+
     /// Parse the document as [`parse_path_imports`] does.
     pub fn parse<B: AsRef<Build<RcStr>> + Clone>(
         &self,

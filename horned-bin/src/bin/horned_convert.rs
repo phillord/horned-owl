@@ -3,7 +3,7 @@ use clap::Arg;
 use clap::ArgMatches;
 
 use horned_bin::{
-    config::{imports, parser_config},
+    config::{imports, parser_config, with_catalog},
     input, write,
 };
 
@@ -53,8 +53,11 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
     let to = matches.value_of("to").unwrap();
 
     let b = Build::new();
-    let res = input::open(input, &parser_config(matches, &b))?
-        .parse(parser_config(matches, &b), imports(matches))?;
+    let opened = input::open(input, &parser_config(matches, &b))?;
+    let res = opened.parse(
+        with_catalog(matches, &opened, parser_config(matches, &b))?,
+        imports(matches),
+    )?;
     let amo: RcComponentMappedOntology = res.into();
 
     match matches.value_of("to-file") {
