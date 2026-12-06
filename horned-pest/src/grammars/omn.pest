@@ -411,7 +411,7 @@ Characteristic = {
     | TransitiveKw
 }
 
-FactList = { Fact ~ ( "," ~ Fact )* }
+FactList = { Annotations? ~ Fact ~ ( "," ~ Annotations? ~ Fact )* }
 Fact     = { NotKw? ~ ope ~ ( Literal | Individual ) }
 
 // ---- property chain and HasKey lists ----------------------------------------

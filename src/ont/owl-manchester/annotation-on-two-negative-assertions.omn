@@ -1,0 +1,54 @@
+## This file was created by Tawny-OWL
+## It should not be edited by hand
+Prefix: o: <http://www.example.com/iri#>
+Prefix: owl: <http://www.w3.org/2002/07/owl#>
+Prefix: rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+Prefix: rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+Prefix: xml: <http://www.w3.org/XML/1998/namespace>
+Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>
+Prefix: : <http://www.example.com/iri>
+
+
+
+Ontology: <http://www.example.com/iri>
+<http://www.example.com/viri>
+
+AnnotationProperty: rdfs:comment
+
+    
+Datatype: xsd:string
+
+    
+ObjectProperty: o:r
+
+    
+DataProperty: o:d
+
+    
+Individual: o:I
+
+    Facts:  
+     
+     Annotations: rdfs:comment "first object"
+                 
+                  not  o:r  o:J,
+     
+     Annotations: rdfs:comment "second object"
+                 
+                  not  o:r  o:K,
+     
+     Annotations: rdfs:comment "first data"
+                 
+                  not  o:d  "first",
+     
+     Annotations: rdfs:comment "second data"
+                 
+                  not  o:d  "second"
+    
+    
+Individual: o:J
+
+    
+Individual: o:K
+
+    

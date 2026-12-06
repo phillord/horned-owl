@@ -2189,11 +2189,15 @@ fn insert_individual_frame<A: ForIRI, O: MutableOntology<A>>(
                 }
             }
             "facts" => {
-                // §2.5 factAnnotatedList: leading annotation binds the FIRST item only.
-                let empty = AnnotationSet::new();
-                for (i, fact) in body.into_inner().enumerate() {
-                    let item_ann = if i == 0 { &ann } else { &empty };
-                    insert_fact(fact, ctx, &subject_ind, item_ann, ont)?;
+                // §2.5 factAnnotatedList: the leading annotation binds the first fact.
+                let mut pending = ann;
+                for p in body.into_inner() {
+                    if p.as_rule() == Rule::Annotations {
+                        pending.extend(parse_annotations(p, ctx)?);
+                    } else {
+                        let item_ann = std::mem::take(&mut pending);
+                        insert_fact(p, ctx, &subject_ind, &item_ann, ont)?;
+                    }
                 }
             }
             "sameas" => {

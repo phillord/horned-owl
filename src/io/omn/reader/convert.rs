@@ -1131,10 +1131,10 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
                     let Body::Facts(facts) = &clause.body else {
                         unreachable!("facts")
                     };
-                    let empty = AnnotationSet::new();
-                    for (i, fact) in facts.iter().enumerate() {
-                        let item_ann = if i == 0 { &ann } else { &empty };
-                        self.fact(fact, &subject_ind, item_ann, out)?;
+                    let mut list = self.items(facts, |f| Ok(f.clone()))?;
+                    Self::bind_leading_to_first(ann, &mut list);
+                    for (item_ann, fact) in list {
+                        self.fact(&fact, &subject_ind, item_ann, out)?;
                     }
                 }
                 Ck::SameAs => {
@@ -1173,7 +1173,7 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
         &self,
         fact: &Fact<'a>,
         from: &Individual<A>,
-        ann: &AnnotationSet<A>,
+        ann: AnnotationSet<A>,
         out: &mut Out<A>,
     ) -> CR<'a, ()> {
         let ope = self.ope(&fact.ope)?;
@@ -1217,10 +1217,7 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
                 }
             }
         };
-        out.insert(AnnotatedComponent {
-            component,
-            ann: ann.clone(),
-        });
+        out.insert(AnnotatedComponent { component, ann });
         Ok(())
     }
 

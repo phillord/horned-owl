@@ -234,7 +234,7 @@ pub enum Body<'a> {
     Chain(Vec<Ope<'a>>),
     Keys(Vec<Ope<'a>>),
     Chars(Vec<&'a str>),
-    Facts(Vec<Fact<'a>>),
+    Facts(AnnList<'a, Fact<'a>>),
 }
 
 #[derive(Debug, Clone)]
@@ -1336,7 +1336,7 @@ impl<'a> Syntax<'a> {
                 (r, Body::Chars(l))
             }
             Bk::Facts => {
-                let (r, l) = self.plain_list(i, Self::fact)?;
+                let (r, l) = self.ann_list(i, Self::fact)?;
                 (r, Body::Facts(l))
             }
         })
