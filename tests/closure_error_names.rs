@@ -89,7 +89,9 @@ fn missing_import_names_document() {
     let missing = file_iri(&bld, &dir.path().join("missing.ofn"));
     let a = write(dir.path(), "a.ofn", &ofn(&[&missing], ""));
     let e = failing(&a);
-    assert!(matches!(e, HornedError::IOError(_)));
+    assert!(
+        matches!(&e, HornedError::InDocument { source, .. } if matches!(**source, HornedError::IOError(_)))
+    );
     assert!(e.to_string().contains(&missing), "{e}");
 }
 
@@ -124,8 +126,12 @@ fn original_error_is_the_source() {
         "Ontology(<http://example.org/b> garbage",
     );
     let a = write(dir.path(), "a.ofn", &ofn(&[&file_iri(&bld, &b)], ""));
-    match failing(&a) {
-        HornedError::ParserError(e, _) => assert!(std::error::Error::source(&*e).is_some()),
+    let e = failing(&a);
+    assert!(std::error::Error::source(&e).is_some());
+    match e {
+        HornedError::InDocument { source, .. } => {
+            assert!(matches!(*source, HornedError::ParserError(..)))
+        }
         e => panic!("unexpected error {e}"),
     }
 }
@@ -164,6 +170,9 @@ fn unresolvable_http_import_is_an_error() {
     let import = "http://example.org/missing";
     let a = write(dir.path(), "a.ofn", &ofn(&[import], ""));
     let e = failing(&a);
-    assert!(matches!(e, HornedError::ImportError(_)), "{e}");
+    assert!(
+        matches!(&e, HornedError::InDocument { source, .. } if matches!(**source, HornedError::ImportError(_))),
+        "{e}"
+    );
     assert!(e.to_string().contains(import), "{e}");
 }

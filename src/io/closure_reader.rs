@@ -26,53 +26,11 @@ use crate::resolve::resolve_iri;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-/// A document-naming wrapper that keeps the original error as its source.
-#[derive(Debug)]
-struct InDocument(String, Box<dyn std::error::Error>);
-
-impl std::fmt::Display for InDocument {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "in document {}: {}", self.0, self.1)
-    }
-}
-
-impl std::error::Error for InDocument {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.1.as_ref())
-    }
-}
-
-/// `InDocument` for `std::io::Error`, which needs a `Send + Sync` source.
-#[derive(Debug)]
-struct InDocumentIo(String, std::io::Error);
-
-impl std::fmt::Display for InDocumentIo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "in document {}: {}", self.0, self.1)
-    }
-}
-
-impl std::error::Error for InDocumentIo {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.1)
-    }
-}
-
-/// Name `doc` in `e`, keeping the variant and its location.
+/// Name `doc` as the document that `e` came from.
 fn in_document(e: HornedError, doc: &str) -> HornedError {
-    let prefix = |m: String| format!("in document {doc}: {m}");
-    match e {
-        HornedError::IOError(e) => {
-            HornedError::IOError(std::io::Error::new(e.kind(), InDocumentIo(doc.into(), e)))
-        }
-        HornedError::ParserError(e, l) => {
-            HornedError::ParserError(Box::new(InDocument(doc.into(), e)), l)
-        }
-        HornedError::ValidityError(m, l) => HornedError::ValidityError(prefix(m), l),
-        HornedError::CommandError(m) => HornedError::CommandError(prefix(m)),
-        HornedError::ImportError(m) => HornedError::ImportError(prefix(m)),
-        // Has no message of its own to extend
-        HornedError::CatalogError(e) => HornedError::ImportError(prefix(e.to_string())),
+    HornedError::InDocument {
+        document: doc.to_string(),
+        source: Box::new(e),
     }
 }
 
@@ -212,7 +170,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
     /// # Returns
     ///
     /// A `Vec` of the declared IRIs from the parsed Ontology and its
-    /// import closure, or an error.
+    /// import closure, or an error. An error from an imported document
+    /// is a [`HornedError::InDocument`] naming it.
     ///
     /// Each document is read once, however many import paths reach it,
     /// and import cycles are legal. Documents are ordered depth first,
@@ -879,6 +838,56 @@ mod test {
         assert_importer_and_imported(read_mixed_closure(
             "src/ont/closure/ofn-imports-ttl/import-property.ofn",
         ));
+    }
+
+    // The error from reading a document that imports `import`.
+    fn import_error(dir: &Path, import: &str) -> HornedError {
+        let a = dir.join("a.ofn");
+        let text = format!("Ontology(<http://example.org/a>\nImport(<{import}>)\n)\n");
+        std::fs::write(&a, text).unwrap();
+        let b = Build::new_rc();
+        let result: Result<Vec<(ConcreteRcRDFOntology, _)>, _> = read_to_closure(
+            &path_to_file_iri(&b, &a),
+            ParserConfiguration::new(&b).into(),
+        );
+        result.expect_err("the closure should fail")
+    }
+
+    #[test]
+    fn test_missing_import_is_in_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let b = Build::new_rc();
+        let missing = path_to_file_iri(&b, &dir.path().join("missing.ofn")).to_string();
+
+        let e = import_error(dir.path(), &missing);
+        let HornedError::InDocument { document, source } = &e else {
+            panic!("unexpected error {e}")
+        };
+        assert_eq!(document, &missing);
+        assert!(matches!(**source, HornedError::IOError(ref e)
+            if e.kind() == std::io::ErrorKind::NotFound));
+
+        // The chain is this error, the one in the document, then its cause
+        let inner = std::error::Error::source(&e).unwrap();
+        assert_eq!(inner.to_string(), source.to_string());
+        assert!(inner.source().unwrap().is::<std::io::Error>());
+    }
+
+    #[test]
+    fn test_unparsable_import_is_in_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("b.ofn");
+        std::fs::write(&path, "Ontology(<http://example.org/b> garbage").unwrap();
+        let b = Build::new_rc();
+        let import = path_to_file_iri(&b, &path).to_string();
+
+        let e = import_error(dir.path(), &import);
+        let HornedError::InDocument { document, source } = &e else {
+            panic!("unexpected error {e}")
+        };
+        assert_eq!(document, &import);
+        assert!(matches!(**source, HornedError::ParserError(..)));
+        assert_eq!(e.to_string(), format!("in document {import}: {source}"));
     }
 
     // A format set on the configuration applies to the document asked

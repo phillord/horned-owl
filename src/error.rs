@@ -61,6 +61,15 @@ pub enum HornedError {
     /// An error parsing or resolving against an XML catalog file
     #[error("Catalog Error: {0}")]
     CatalogError(#[from] horned_catalog::CatalogError),
+
+    /// An error in one document of an import closure
+    #[error("in document {document}: {source}")]
+    InDocument {
+        /// The IRI of the document
+        document: String,
+        /// What went wrong there
+        source: Box<HornedError>,
+    },
 }
 
 macro_rules! invalid {
