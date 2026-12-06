@@ -135,6 +135,10 @@ pub struct ClosureOntologyParser<
     // the Ontology it imports, so we need to be able to resolve
     // either back to the same entry.
     alias: HashMap<IRI<A>, IRI<A>>,
+    // The key in `entries` of each document, by the IRI it was read from.
+    // An import IRI that is neither the ontology IRI nor the version IRI
+    // of its document is recorded in `alias`, as the OWL API does.
+    documents: HashMap<IRI<A>, IRI<A>>,
     // Every IRI that a document has been asked for by or read from, so
     // that a document reachable by several import paths, or by a cycle,
     // is read once.
@@ -155,6 +159,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
             entries: HashMap::new(),
             order: Vec::new(),
             alias: HashMap::new(),
+            documents: HashMap::new(),
             visited: HashSet::new(),
             evidence: HashMap::new(),
             imported_evidence: KindEvidenceIndex::default(),
@@ -168,7 +173,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
 
         // We use the IRI that we try to parse, but we don't know that
         // this is the same as file says at this point.
-        self.parse_content_from_iri(s, true, None, file_iri)
+        self.parse_content_from_iri(s, true, None, file_iri.clone(), &file_iri)
     }
 
     /// Parse content from some IRI.
@@ -236,9 +241,20 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         let seen = self.visited.contains(&new_doc_iri);
         self.visited.insert(source_iri.clone());
         if !top_level && seen {
+            if let Some(key) = self.documents.get(&new_doc_iri).cloned() {
+                self.add_alias(source_iri, key);
+            }
             return Ok(vec![]);
         }
-        self.parse_content_from_iri(s, top_level, relative_doc_iri, new_doc_iri)
+        self.parse_content_from_iri(s, top_level, relative_doc_iri, new_doc_iri, source_iri)
+    }
+
+    /// Make `iri` another name for the document stored under `key`, unless
+    /// it already names a document.
+    fn add_alias(&mut self, iri: &IRI<A>, key: IRI<A>) {
+        if *iri != key && !self.entries.contains_key(iri) {
+            self.alias.entry(iri.clone()).or_insert(key);
+        }
     }
 
     /// Whether `iri` names a document that has been, or is being, read:
@@ -263,6 +279,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
     /// * `relative_doc_iri` -- The document IRI which was used to
     ///   determine the relative location of `s` if any.
     /// * `new_doc_iri` -- the IRI that `s` was actually read from
+    /// * `requested` -- the IRI that `s` was asked for by
     ///
     /// # Returns
     ///
@@ -274,6 +291,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         top_level: bool,
         relative_doc_iri: Option<&IRI<A>>,
         new_doc_iri: IRI<A>,
+        requested: &IRI<A>,
     ) -> Result<Vec<IRI<A>>, HornedError> {
         self.visited.insert(new_doc_iri.clone());
         let doc = new_doc_iri.clone();
@@ -322,6 +340,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         // Two documents may declare the same ontology; the first one
         // read is the one in the closure.
         if !top_level && self.entries.contains_key(&storage_iri) {
+            self.add_alias(requested, storage_iri);
             return Ok(vec![]);
         }
 
@@ -341,6 +360,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
         {
             self.alias.insert(iri, viri);
         }
+        self.add_alias(requested, storage_iri.clone());
+        self.documents
+            .insert(new_doc_iri.clone(), storage_iri.clone());
         self.import_map.insert(storage_iri.clone(), imports.clone());
         if self.entries.insert(storage_iri.clone(), entry).is_none() {
             self.order.push(storage_iri);
