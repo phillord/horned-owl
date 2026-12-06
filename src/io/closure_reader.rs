@@ -106,11 +106,11 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>> Entr
     }
 }
 
-/// The kind evidence of one RDF document, read ahead of its axioms.
+/// The kind evidence of one document, read ahead of the axioms of an RDF one.
 struct Evidence<A: ForIRI> {
     // The document's number in `imported_evidence`.
     number: usize,
-    // Taken when the document's axioms are read.
+    // Taken when the document's axioms are read. None unless RDF.
     own: Option<KindEvidence<A>>,
 }
 
@@ -520,10 +520,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
     }
 
     /// Record the kind evidence of the document stored under `iri`, if it
-    /// is RDF and has not been recorded already.
+    /// has not been recorded already.
     fn read_evidence(&mut self, iri: &IRI<A>) -> Result<(), HornedError> {
-        if self.evidence.contains_key(iri) || !matches!(self.entries.get(iri), Some(Entry::Rdf(_)))
-        {
+        if self.evidence.contains_key(iri) || !self.entries.contains_key(iri) {
             return Ok(());
         }
         let imports = self.imports_closure(iri)?;
@@ -531,14 +530,21 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
             Entry::Rdf(p) => {
                 let own = p.prepare_parse(declarations)?;
                 let importers = p.evidence_for_importers(&own);
-                Ok(Some((own, importers)))
+                Ok((Some(own), importers))
             }
-            Entry::Done(..) => Ok(None),
+            // The syntax names the kind of each property it uses.
+            Entry::Done(o, _) => {
+                let si: &SetIndex<A, AA> = o.as_ref();
+                let components = si.iter().map(|c| {
+                    let c: &AnnotatedComponent<A> = std::borrow::Borrow::borrow(c);
+                    &c.component
+                });
+                Ok((None, KindEvidence::from_components(components)))
+            }
         })?;
-        if let Some((own, importers)) = evidence.flatten() {
+        if let Some((own, importers)) = evidence {
             let number = self.evidence.len();
             self.imported_evidence.insert(number, importers);
-            let own = Some(own);
             self.evidence.insert(iri.clone(), Evidence { number, own });
         }
 
@@ -548,7 +554,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>> + Clo
     // Finish the parse for the Ontology with the declared IRI.
     //
     // In lax mode, the kinds of undeclared properties are inferred from
-    // the RDF documents of its imports closure as well as from itself.
+    // the documents of its imports closure as well as from itself.
     //
     // Returns a Result with HornedError in case of failure to parse,
     // or a boolean indicating whether the `IRI` is in the import closure.

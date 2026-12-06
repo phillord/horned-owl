@@ -10,6 +10,7 @@ use crate::{model::Literal, ontology::component_mapped::ComponentMappedOntology}
 use crate::{model::*, vocab::Vocab};
 
 use crate::ontology::indexed::ForIndex;
+use crate::visitor::immutable::{Visit, Walk};
 use crate::vocab::OWL as VOWL;
 use crate::vocab::OWL2Datatype;
 use crate::vocab::RDF as VRDF;
@@ -596,6 +597,57 @@ impl<A: ForIRI> Default for KindEvidence<A> {
             sub_of: d!(),
             object_use: d!(),
             related: d!(),
+        }
+    }
+}
+
+impl<A: ForIRI> KindEvidence<A> {
+    /// The evidence of a document read from a syntax that names the
+    /// kind of every property it uses: the undeclared properties that
+    /// `components` use as object or data properties.
+    pub(crate) fn from_components<'a>(components: impl Iterator<Item = &'a Component<A>>) -> Self
+    where
+        A: 'a,
+    {
+        struct Uses<A: ForIRI> {
+            object: HashSet<IRI<A>>,
+            data: HashSet<IRI<A>>,
+            declared: HashSet<IRI<A>>,
+        }
+        impl<A: ForIRI> Visit<A> for Uses<A> {
+            fn visit_object_property(&mut self, p: &ObjectProperty<A>) {
+                self.object.insert(p.0.clone());
+            }
+            fn visit_data_property(&mut self, p: &DataProperty<A>) {
+                self.data.insert(p.0.clone());
+            }
+            fn visit_declare_object_property(&mut self, d: &DeclareObjectProperty<A>) {
+                self.declared.insert(d.0.0.clone());
+            }
+            fn visit_declare_data_property(&mut self, d: &DeclareDataProperty<A>) {
+                self.declared.insert(d.0.0.clone());
+            }
+        }
+
+        let mut walk = Walk::new(Uses {
+            object: d!(),
+            data: d!(),
+            declared: d!(),
+        });
+        for c in components {
+            walk.component(c);
+        }
+        let Uses {
+            mut object,
+            mut data,
+            declared,
+        } = walk.into_visit();
+        object.retain(|p| !declared.contains(p));
+        data.retain(|p| !declared.contains(p));
+        KindEvidence {
+            object,
+            data,
+            ..d!()
         }
     }
 }
