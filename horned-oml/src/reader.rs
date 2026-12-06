@@ -851,14 +851,7 @@ impl<'a, A: ForIRI, O: MutableOntology<A>> Reader<'a, A, O> {
                     Some(p) if p.as_rule() == Rule::reference => {
                         let datatype_iri = self.iri(&self.reference(p)?);
                         // As the OWL API does, which is what oml2owl uses.
-                        if datatype_iri.as_ref() == format!("{XSD}string") {
-                            Literal::Simple { literal: value }
-                        } else {
-                            Literal::Datatype {
-                                literal: value,
-                                datatype_iri,
-                            }
-                        }
+                        Literal::from_datatype(value, datatype_iri)
                     }
                     Some(p) => Literal::Language {
                         literal: value,

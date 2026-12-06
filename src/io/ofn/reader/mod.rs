@@ -369,18 +369,7 @@ fn literal<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Literal<A>> {
                 .ok_or_else(|| Err::Error(PErr::expected(sp(r), "`^^`"))),
         )?;
         let (r, dt) = fatal(datatype(c, r))?;
-        // `xsd:string` is the datatype of a simple literal.
-        if dt.0.as_ref() == "http://www.w3.org/2001/XMLSchema#string" {
-            Ok((r, Literal::Simple { literal }))
-        } else {
-            Ok((
-                r,
-                Literal::Datatype {
-                    literal,
-                    datatype_iri: dt.0,
-                },
-            ))
-        }
+        Ok((r, Literal::from_datatype(literal, dt.0)))
     } else if j.starts_with('@') {
         let (r, lang) = language_tag(j)?;
         Ok((

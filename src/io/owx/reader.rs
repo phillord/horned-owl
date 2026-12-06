@@ -704,9 +704,6 @@ from_start! {
             match (datatype_iri, lang, literal) {
                 (None, None, literal) =>
                     Literal::Simple{literal},
-                (Some(ref datatype_iri), None, literal)
-                    if **datatype_iri == *"http://www.w3.org/2001/XMLSchema#string" =>
-                    Literal::Simple{literal},
                 (None, Some(lang), literal) =>
                     Literal::Language{literal, lang: lang.into_owned()},
                 (Some(ref datatype_iri), Some(ref lang), ref literal)
@@ -715,7 +712,7 @@ from_start! {
                 (Some(_), Some(_), _)
                     => return Err(invalid_at!(r.reader.buffer_position(), "Broken literal")),
                 (Some(datatype_iri), None, literal)
-                    => Literal::Datatype{literal, datatype_iri},
+                    => Literal::from_datatype(literal, datatype_iri),
             })
     }
 }
@@ -3534,5 +3531,28 @@ pub mod test {
             AnnotationValue::Literal(Literal::Simple { literal: l }) => assert_eq!(l, &literal),
             other => panic!("unexpected {other:?}"),
         }
+    }
+
+    #[test]
+    fn plain_literal_is_expanded() {
+        let doc = r##"<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://e.com/o">
+            <AnnotationAssertion><AnnotationProperty IRI="http://e.com/p"/><IRI>http://e.com/a</IRI>
+              <Literal datatypeIRI="http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral">d@en</Literal></AnnotationAssertion>
+            <AnnotationAssertion><AnnotationProperty IRI="http://e.com/p"/><IRI>http://e.com/a</IRI>
+              <Literal datatypeIRI="http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral">c@</Literal></AnnotationAssertion>
+            <AnnotationAssertion><AnnotationProperty IRI="http://e.com/p"/><IRI>http://e.com/a</IRI>
+              <Literal datatypeIRI="http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral">x</Literal></AnnotationAssertion>
+        </Ontology>"##;
+        let (ont, _) = read_ok(&mut doc.as_bytes());
+        let mut literals: Vec<_> = ont
+            .i()
+            .annotation_assertion()
+            .filter_map(|a| match &a.ann.av {
+                AnnotationValue::Literal(l) => Some(l.clone()),
+                _ => None,
+            })
+            .collect();
+        literals.sort();
+        assert_eq!(literals, crate::model::plain_literal_fixture());
     }
 }

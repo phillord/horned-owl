@@ -384,3 +384,30 @@ mod writing {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 }
+
+#[test]
+fn plain_literal_is_expanded() {
+    let (ont, _) = nom_read(
+        "format-version: 1.4\nontology: t\n\n[Term]\nid: T:1\n\
+         property_value: rdfs:comment \"d@en\" rdf:PlainLiteral\n\
+         property_value: rdfs:comment \"c@\" rdf:PlainLiteral\n\
+         property_value: rdfs:comment \"x\" rdf:PlainLiteral\n",
+    )
+    .unwrap();
+    let mut literals: Vec<_> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::AnnotationAssertion(a)
+                if a.ann.ap.0.as_ref() == "http://www.w3.org/2000/01/rdf-schema#comment" =>
+            {
+                match a.ann.av {
+                    crate::model::AnnotationValue::Literal(l) => Some(l),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect();
+    literals.sort();
+    assert_eq!(literals, crate::model::plain_literal_fixture());
+}

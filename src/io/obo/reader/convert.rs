@@ -413,14 +413,10 @@ fn property_value_ann<A: ForIRI>(val: &Val<'_>, ctx: &Context<'_, A>) -> Option<
             } else {
                 lit.to_string()
             };
-            let av = if *datatype == "xsd:string" {
-                AnnotationValue::Literal(Literal::Simple { literal })
-            } else {
-                AnnotationValue::Literal(Literal::Datatype {
-                    literal,
-                    datatype_iri: b.iri(expand_datatype(datatype, ctx)),
-                })
-            };
+            let av = AnnotationValue::Literal(Literal::from_datatype(
+                literal,
+                b.iri(expand_datatype(datatype, ctx)),
+            ));
             (b.annotation_property(ctx.expand(rel)), av)
         }
         _ => return None,

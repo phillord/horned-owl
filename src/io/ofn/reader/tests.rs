@@ -299,3 +299,26 @@ DataPropertyAssertion(:p :i "a"^^<http://www.w3.org/2001/XMLSchema#string>)
         }]
     );
 }
+
+#[test]
+fn plain_literal_is_expanded() {
+    let (ont, _) = nom_read(
+        r#"Prefix(:=<http://e.com/>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Ontology(
+DataPropertyAssertion(:p :i "d@en"^^rdf:PlainLiteral)
+DataPropertyAssertion(:p :i "c@"^^rdf:PlainLiteral)
+DataPropertyAssertion(:p :i "x"^^rdf:PlainLiteral)
+)"#,
+    )
+    .unwrap();
+    let mut literals: Vec<_> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::DataPropertyAssertion(a) => Some(a.to),
+            _ => None,
+        })
+        .collect();
+    literals.sort();
+    assert_eq!(literals, crate::model::plain_literal_fixture());
+}

@@ -905,15 +905,7 @@ impl<A: ForIRI> FromPair<A> for Literal<A> {
                 let mut inner = pair.into_inner();
                 let literal = String::from_pair(inner.next().unwrap(), ctx)?;
                 let dty = Datatype::from_pair(inner.next().unwrap(), ctx)?;
-                // `xsd:string` is the datatype of a simple literal.
-                if dty.0.as_ref() == "http://www.w3.org/2001/XMLSchema#string" {
-                    Ok(Literal::Simple { literal })
-                } else {
-                    Ok(Literal::Datatype {
-                        literal,
-                        datatype_iri: dty.0,
-                    })
-                }
+                Ok(Literal::from_datatype(literal, dty.0))
             }
             Rule::StringLiteralWithLanguage => {
                 let mut inner = pair.into_inner();
@@ -1500,5 +1492,39 @@ mod tests {
 
         // pretty_assertions::assert_eq!(item.1, expected.1);
         pretty_assertions::assert_eq!(item.0.0, expected.0);
+    }
+
+    #[test]
+    fn plain_literal_is_expanded() {
+        use horned_owl::model::Literal as L;
+        let build = Build::<String>::new();
+        let mut mapping = PrefixMapping::default();
+        mapping
+            .add_prefix("rdf", "http://www.w3.org/1999/02/22-rdf-syntax-ns#")
+            .unwrap();
+        let read = |txt: &str| {
+            let pair = OwlFunctionalLexer::lex(Rule::Literal, txt)
+                .unwrap()
+                .next()
+                .unwrap();
+            Literal::from_pair(pair, &Context::new(&build, &mapping)).unwrap()
+        };
+        assert_eq!(
+            read(r#""d@en"^^rdf:PlainLiteral"#),
+            L::Language {
+                literal: "d".to_string(),
+                lang: "en".to_string()
+            }
+        );
+        assert_eq!(
+            read(r#""c@"^^rdf:PlainLiteral"#),
+            L::Simple {
+                literal: "c".to_string()
+            }
+        );
+        assert!(matches!(
+            read(r#""x"^^rdf:PlainLiteral"#),
+            L::Datatype { .. }
+        ));
     }
 }

@@ -1704,6 +1704,37 @@ pub enum Literal<A> {
 }
 
 impl<A: ForIRI> Literal<A> {
+    /// Build a literal from a lexical form and a datatype, normalising
+    /// as the OWL API does: `xsd:string` is a simple literal, and
+    /// `"text@lang"^^rdf:PlainLiteral` is the language literal
+    /// `"text"@lang` (`"text@"` is the simple literal `"text"`).
+    /// A `rdf:PlainLiteral` form without `@` is ill-typed and is kept
+    /// as a datatype literal.
+    pub fn from_datatype(literal: String, datatype_iri: IRI<A>) -> Self {
+        match datatype_iri.as_ref() {
+            "http://www.w3.org/2001/XMLSchema#string" => Literal::Simple { literal },
+            "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral" => {
+                match literal.rsplit_once('@') {
+                    Some((text, "")) => Literal::Simple {
+                        literal: text.to_string(),
+                    },
+                    Some((text, lang)) => Literal::Language {
+                        literal: text.to_string(),
+                        lang: lang.to_string(),
+                    },
+                    None => Literal::Datatype {
+                        literal,
+                        datatype_iri,
+                    },
+                }
+            }
+            _ => Literal::Datatype {
+                literal,
+                datatype_iri,
+            },
+        }
+    }
+
     pub fn literal(&self) -> &String {
         match self {
             Literal::Simple { literal } => literal,
@@ -2232,6 +2263,27 @@ where
     }
 }
 
+/// The literals the readers' `rdf:PlainLiteral` tests expect, sorted.
+#[cfg(test)]
+pub(crate) fn plain_literal_fixture() -> Vec<Literal<RcStr>> {
+    let b = Build::new_rc();
+    let mut v = vec![
+        Literal::Language {
+            literal: "d".to_string(),
+            lang: "en".to_string(),
+        },
+        Literal::Simple {
+            literal: "c".to_string(),
+        },
+        Literal::Datatype {
+            literal: "x".to_string(),
+            datatype_iri: b.iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral"),
+        },
+    ];
+    v.sort();
+    v
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
@@ -2482,5 +2534,39 @@ mod test {
         mow.extend(so.clone());
 
         assert_eq!(so, so2);
+    }
+
+    #[test]
+    fn plain_literal_is_expanded() {
+        let b = Build::<RcStr>::new();
+        let pl = "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral";
+        let lit = |s: &str| Literal::from_datatype(s.to_string(), b.iri(pl));
+        assert_eq!(
+            lit("d@en"),
+            Literal::Language {
+                literal: "d".to_string(),
+                lang: "en".to_string()
+            }
+        );
+        assert_eq!(
+            lit("c@"),
+            Literal::Simple {
+                literal: "c".to_string()
+            }
+        );
+        assert_eq!(
+            lit("a@b@en"),
+            Literal::Language {
+                literal: "a@b".to_string(),
+                lang: "en".to_string()
+            }
+        );
+        assert_eq!(
+            lit("x"),
+            Literal::Datatype {
+                literal: "x".to_string(),
+                datatype_iri: b.iri(pl)
+            }
+        );
     }
 }

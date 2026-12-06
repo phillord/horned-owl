@@ -266,16 +266,10 @@ impl<A: ForIRI> Build<A> {
             });
         }
 
-        if lt.datatype().as_str() == "http://www.w3.org/2001/XMLSchema#string" {
-            return Term::Literal(Literal::Simple {
-                literal: lt.value().to_string(),
-            });
-        }
-
-        Term::Literal(Literal::Datatype {
-            literal: lt.value().to_string(),
-            datatype_iri: self.iri(lt.datatype().as_str()),
-        })
+        Term::Literal(Literal::from_datatype(
+            lt.value().to_string(),
+            self.iri(lt.datatype().as_str()),
+        ))
     }
 }
 
@@ -5859,5 +5853,32 @@ o:C rdf:type owl:Class .
         assert_eq!(class, [&Individual::Anonymous(to.clone())]);
         assert_eq!(data, [&Individual::Anonymous(to.clone())]);
         assert_eq!(label, [&AnnotationSubject::AnonymousIndividual(to.clone())]);
+    }
+
+    #[test]
+    fn plain_literal_is_expanded() {
+        let (ont, _) = read_ttl_set(
+            r#"@prefix : <http://example.org/p#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+<http://example.org/p> a owl:Ontology .
+:a a owl:NamedIndividual .
+:p a owl:AnnotationProperty .
+:a :p "d@en"^^rdf:PlainLiteral, "c@"^^rdf:PlainLiteral, "x"^^rdf:PlainLiteral .
+"#,
+            false,
+        );
+        let mut literals: Vec<_> = ont
+            .into_iter()
+            .filter_map(|c| match c.component {
+                Component::AnnotationAssertion(a) => match a.ann.av {
+                    AnnotationValue::Literal(l) => Some(l),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        literals.sort();
+        assert_eq!(literals, crate::model::plain_literal_fixture());
     }
 }

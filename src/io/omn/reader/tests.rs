@@ -474,3 +474,25 @@ fn xsd_string_is_a_simple_literal() {
         }]
     );
 }
+
+#[test]
+fn plain_literal_is_expanded() {
+    let (ont, _) = nom_read(
+        "Prefix: : <http://e.com/>\n\
+         Prefix: rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>\n\
+         Ontology: <http://e.com/o>\n\
+         DataProperty: :p\n\
+         Individual: :i\n    Facts: :p \"d@en\"^^rdf:PlainLiteral, \
+         :p \"c@\"^^rdf:PlainLiteral, :p \"x\"^^rdf:PlainLiteral\n",
+    )
+    .unwrap();
+    let mut literals: Vec<_> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::DataPropertyAssertion(a) => Some(a.to),
+            _ => None,
+        })
+        .collect();
+    literals.sort();
+    assert_eq!(literals, crate::model::plain_literal_fixture());
+}
