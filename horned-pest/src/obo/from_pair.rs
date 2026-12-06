@@ -444,6 +444,9 @@ fn term_to_components<A: ForIRI>(
     // combined into a single EquivalentClasses axiom (oboformat/ROBOT).
     let mut intersection: Vec<ClassExpression<A>> = Vec::new();
     let mut union: Vec<ClassExpression<A>> = Vec::new();
+    // Each clause may carry qualifiers; the axiom has them all.
+    let mut intersection_anns: Vec<Annotation<A>> = Vec::new();
+    let mut union_anns: Vec<Annotation<A>> = Vec::new();
     for (clause, quals) in clause_lines(inner, Rule::TermClauseLine) {
         let (tag, values) = split_clause(clause);
         has_namespace |= tag == Rule::NamespaceTag;
@@ -534,6 +537,7 @@ fn term_to_components<A: ForIRI>(
                 }
             }
             Rule::IntersectionOfTag => {
+                intersection_anns.extend(qa);
                 // ((RelationId ~ ClassId) | ClassId): a genus (Class) or a
                 // differentia (R some filler).
                 intersection.push(match (val(0), val(1)) {
@@ -546,6 +550,7 @@ fn term_to_components<A: ForIRI>(
                 });
             }
             Rule::UnionOfTag => {
+                union_anns.extend(qa);
                 if let Some(c) = val(0) {
                     union.push(ClassExpression::Class(ctx.class(c)));
                 }
@@ -582,16 +587,22 @@ fn term_to_components<A: ForIRI>(
     // A genus-differentia definition (intersection_of) or a union_of both map to
     // an EquivalentClasses between the class and the combined expression.
     if !intersection.is_empty() {
-        out.push(component(EquivalentClasses(vec![
-            ClassExpression::Class(b.class(iri.clone())),
-            ClassExpression::ObjectIntersectionOf(intersection),
-        ])));
+        out.push(component_ann(
+            EquivalentClasses(vec![
+                ClassExpression::Class(b.class(iri.clone())),
+                ClassExpression::ObjectIntersectionOf(intersection),
+            ]),
+            intersection_anns,
+        ));
     }
     if !union.is_empty() {
-        out.push(component(EquivalentClasses(vec![
-            ClassExpression::Class(b.class(iri.clone())),
-            ClassExpression::ObjectUnionOf(union),
-        ])));
+        out.push(component_ann(
+            EquivalentClasses(vec![
+                ClassExpression::Class(b.class(iri.clone())),
+                ClassExpression::ObjectUnionOf(union),
+            ]),
+            union_anns,
+        ));
     }
 
     // default-namespace applies to a term that declares no namespace of its own.

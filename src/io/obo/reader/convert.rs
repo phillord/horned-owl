@@ -467,6 +467,9 @@ fn term<A: ForIRI>(
     let mut has_namespace = false;
     let mut intersection: Vec<ClassExpression<A>> = Vec::new();
     let mut union: Vec<ClassExpression<A>> = Vec::new();
+    // Each clause may carry qualifiers; the axiom has them all.
+    let mut intersection_anns: Vec<Annotation<A>> = Vec::new();
+    let mut union_anns: Vec<Annotation<A>> = Vec::new();
     for line in &f.lines {
         let tag = line.tag;
         has_namespace |= tag == Tag::Namespace;
@@ -542,6 +545,7 @@ fn term<A: ForIRI>(
                 }
             }
             Tag::IntersectionOf => {
+                intersection_anns.extend(qa);
                 intersection.push(match (val0, val1) {
                     (Some(rel), Some(filler)) => ClassExpression::ObjectSomeValuesFrom {
                         ope: ope(ctx, rel),
@@ -552,6 +556,7 @@ fn term<A: ForIRI>(
                 });
             }
             Tag::UnionOf => {
+                union_anns.extend(qa);
                 if let Some(c) = val0 {
                     union.push(ClassExpression::Class(ctx.class(c)));
                 }
@@ -583,16 +588,22 @@ fn term<A: ForIRI>(
     }
 
     if !intersection.is_empty() {
-        out.push(component(EquivalentClasses(vec![
-            ClassExpression::Class(b.class(iri.clone())),
-            ClassExpression::ObjectIntersectionOf(intersection),
-        ])));
+        out.push(component_ann(
+            EquivalentClasses(vec![
+                ClassExpression::Class(b.class(iri.clone())),
+                ClassExpression::ObjectIntersectionOf(intersection),
+            ]),
+            intersection_anns,
+        ));
     }
     if !union.is_empty() {
-        out.push(component(EquivalentClasses(vec![
-            ClassExpression::Class(b.class(iri.clone())),
-            ClassExpression::ObjectUnionOf(union),
-        ])));
+        out.push(component_ann(
+            EquivalentClasses(vec![
+                ClassExpression::Class(b.class(iri.clone())),
+                ClassExpression::ObjectUnionOf(union),
+            ]),
+            union_anns,
+        ));
     }
     default_namespace(&mut out, &iri, has_namespace, ctx);
     Ok(out)

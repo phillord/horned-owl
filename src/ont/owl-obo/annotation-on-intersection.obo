@@ -1,0 +1,14 @@
+format-version: 1.2
+data-version: http://www.example.com/viri
+ontology: http://www.example.com/iri
+
+[Term]
+id: A
+intersection_of: B {comment="On an intersection"}
+intersection_of: r C {comment="On an intersection"}
+
+[Term]
+id: E
+union_of: B {comment="On a union"}
+union_of: C {comment="On a union"}
+

@@ -926,17 +926,21 @@ fn clause_lines<A: ForIRI>(
                 // order-sensitive axiom; emit them as a single block so the
                 // stanza's clause sort keeps the operands in Vec order.
                 CE::ObjectIntersectionOf(v) => {
+                    let quals = qualifiers(ac, &[], cz);
                     let lines: Vec<String> = v
                         .iter()
-                        .filter_map(|op| Some(format!("intersection_of: {}", operand(op, cz)?)))
+                        .filter_map(|op| {
+                            Some(format!("intersection_of: {}{quals}", operand(op, cz)?))
+                        })
                         .collect();
                     vec![(owner, lines.join("\n"))]
                 }
                 CE::ObjectUnionOf(v) => {
+                    let quals = qualifiers(ac, &[], cz);
                     let lines: Vec<String> = v
                         .iter()
                         .filter_map(|op| match op {
-                            CE::Class(x) => Some(format!("union_of: {}", cz(x.0.as_ref()))),
+                            CE::Class(x) => Some(format!("union_of: {}{quals}", cz(x.0.as_ref()))),
                             _ => None,
                         })
                         .collect();
@@ -1790,6 +1794,32 @@ mod tests {
         let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
         assert!(
             text.contains("disjoint_from: s {comment=\"why\"}"),
+            "got:\n{text}"
+        );
+        assert_eq!(axioms(&a), axioms(&read(&text)));
+    }
+
+    /// Qualifiers on `intersection_of:` and `union_of:` clauses annotate the
+    /// one equivalence axiom they build.
+    #[test]
+    fn intersection_and_union_qualifiers_round_trip() {
+        let doc = "format-version: 1.2\nontology: t\n\n\
+                   [Term]\nid: A\nintersection_of: B {comment=\"i\"}\n\
+                   intersection_of: r C {comment=\"i\"}\n\n\
+                   [Term]\nid: E\nunion_of: B {comment=\"u\"}\nunion_of: C\n";
+        let a = read(doc);
+        let annotated = a
+            .iter()
+            .filter(|ac| {
+                matches!(&ac.component, crate::model::Component::EquivalentClasses(_))
+                    && ac.ann.len() == 1
+            })
+            .count();
+        assert_eq!(annotated, 2);
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> = a.clone().into();
+        let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        assert!(
+            text.contains("intersection_of: r C {comment=\"i\"}"),
             "got:\n{text}"
         );
         assert_eq!(axioms(&a), axioms(&read(&text)));
