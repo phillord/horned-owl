@@ -120,6 +120,11 @@ pub(super) fn header_components<A: ForIRI>(
                     out.push(ont_ann(b, RDFS_COMMENT, &unescape(v)));
                 }
             }
+            Tag::PropertyValue => {
+                if let Some(a) = c.pv.as_ref().and_then(|v| property_value_ann(v, ctx)) {
+                    out.push(component(OntologyAnnotation(a)));
+                }
+            }
             // The OBO 1.4 escape hatch: OWL axioms in functional syntax.
             // Parse failures are swallowed, as in the pest reader.
             Tag::OwlAxioms => {
@@ -384,46 +389,47 @@ fn meta_assertion<A: ForIRI>(
             subject,
             lit_ann(b, &format!("{OIO}creation_date"), val?.trim()),
         )),
-        Tag::PropertyValue => {
-            let (ap, av) = match &line.val {
-                Val::PvResource { rel, id } => (
-                    b.annotation_property(ctx.expand(rel)),
-                    AnnotationValue::IRI(ctx.expand(id)),
-                ),
-                Val::PvLiteral {
-                    rel,
-                    lit,
-                    quoted,
-                    datatype,
-                } => {
-                    let literal = if *quoted {
-                        unquote(lit)
-                    } else {
-                        lit.to_string()
-                    };
-                    let av = if *datatype == "xsd:string" {
-                        AnnotationValue::Literal(Literal::Simple { literal })
-                    } else {
-                        AnnotationValue::Literal(Literal::Datatype {
-                            literal,
-                            datatype_iri: b.iri(expand_datatype(datatype, ctx)),
-                        })
-                    };
-                    (b.annotation_property(ctx.expand(rel)), av)
-                }
-                _ => return None,
-            };
-            Some(assertion(
-                subject,
-                Annotation {
-                    ap,
-                    av,
-                    ann: Default::default(),
-                },
-            ))
-        }
+        Tag::PropertyValue => Some(assertion(subject, property_value_ann(&line.val, ctx)?)),
         _ => None,
     }
+}
+
+/// The annotation a `property_value:` makes.
+fn property_value_ann<A: ForIRI>(val: &Val<'_>, ctx: &Context<'_, A>) -> Option<Annotation<A>> {
+    let b = ctx.build;
+    let (ap, av) = match val {
+        Val::PvResource { rel, id } => (
+            b.annotation_property(ctx.expand(rel)),
+            AnnotationValue::IRI(ctx.expand(id)),
+        ),
+        Val::PvLiteral {
+            rel,
+            lit,
+            quoted,
+            datatype,
+        } => {
+            let literal = if *quoted {
+                unquote(lit)
+            } else {
+                lit.to_string()
+            };
+            let av = if *datatype == "xsd:string" {
+                AnnotationValue::Literal(Literal::Simple { literal })
+            } else {
+                AnnotationValue::Literal(Literal::Datatype {
+                    literal,
+                    datatype_iri: b.iri(expand_datatype(datatype, ctx)),
+                })
+            };
+            (b.annotation_property(ctx.expand(rel)), av)
+        }
+        _ => return None,
+    };
+    Some(Annotation {
+        ap,
+        av,
+        ann: Default::default(),
+    })
 }
 
 fn default_namespace<A: ForIRI>(

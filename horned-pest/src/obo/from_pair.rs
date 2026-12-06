@@ -176,6 +176,14 @@ pub fn header_to_components<A: ForIRI>(
                     out.push(ont_ann(b, RDFS_COMMENT, &unescape(v)));
                 }
             }
+            Rule::PropertyValueTag => {
+                if let Some(a) = values
+                    .first()
+                    .and_then(|v| property_value_ann(v.clone(), ctx))
+                {
+                    out.push(component(horned_owl::model::OntologyAnnotation(a)));
+                }
+            }
             // The OBO 1.4 escape hatch (spec 5.0.4): arbitrary OWL axioms in
             // functional syntax, for anything that doesn't map onto a native
             // OBO stanza. Parse failures are swallowed, not propagated -- this
@@ -362,48 +370,53 @@ fn meta_assertion<A: ForIRI>(
             subject,
             lit_ann(b, &format!("{OIO}creation_date"), val(0)?.trim()),
         )),
-        Rule::PropertyValueTag => {
-            // property_value is a common clause mapped to an AnnotationAssertion
-            // in every frame (verified against ROBOT on a Term): the resource
-            // form carries an IRI value, the literal form a (typed) literal.
-            let pv = values.first()?.clone().into_inner().next()?;
-            let parts: Vec<_> = pv.clone().into_inner().collect();
-            let ap = b.annotation_property(ctx.expand(parts.first()?.as_str()));
-            let av = match pv.as_rule() {
-                Rule::ResourcePropertyValue => {
-                    AnnotationValue::IRI(ctx.expand(parts.get(1)?.as_str()))
-                }
-                Rule::LiteralPropertyValue => {
-                    let litpair = parts.get(1)?;
-                    let literal = if litpair.as_rule() == Rule::QuotedString {
-                        unquote(litpair.as_str())
-                    } else {
-                        litpair.as_str().to_string()
-                    };
-                    let dt = parts.get(2)?.as_str();
-                    // A plain xsd:string is a simple literal (ROBOT drops the type).
-                    if dt == "xsd:string" {
-                        AnnotationValue::Literal(Literal::Simple { literal })
-                    } else {
-                        AnnotationValue::Literal(Literal::Datatype {
-                            literal,
-                            datatype_iri: b.iri(expand_datatype(dt, ctx)),
-                        })
-                    }
-                }
-                _ => return None,
-            };
-            Some(assertion(
-                subject,
-                Annotation {
-                    ap,
-                    av,
-                    ann: Default::default(),
-                },
-            ))
-        }
+        // property_value is a common clause mapped to an AnnotationAssertion
+        // in every frame (verified against ROBOT on a Term).
+        Rule::PropertyValueTag => Some(assertion(
+            subject,
+            property_value_ann(values.first()?.clone(), ctx)?,
+        )),
         _ => None,
     }
+}
+
+/// The annotation a `property_value:` makes: the resource form carries an IRI
+/// value, the literal form a (typed) literal.
+fn property_value_ann<A: ForIRI>(
+    value: Pair<'_, Rule>,
+    ctx: &Context<'_, A>,
+) -> Option<Annotation<A>> {
+    let b = ctx.build;
+    let pv = value.into_inner().next()?;
+    let parts: Vec<_> = pv.clone().into_inner().collect();
+    let ap = b.annotation_property(ctx.expand(parts.first()?.as_str()));
+    let av = match pv.as_rule() {
+        Rule::ResourcePropertyValue => AnnotationValue::IRI(ctx.expand(parts.get(1)?.as_str())),
+        Rule::LiteralPropertyValue => {
+            let litpair = parts.get(1)?;
+            let literal = if litpair.as_rule() == Rule::QuotedString {
+                unquote(litpair.as_str())
+            } else {
+                litpair.as_str().to_string()
+            };
+            let dt = parts.get(2)?.as_str();
+            // A plain xsd:string is a simple literal (ROBOT drops the type).
+            if dt == "xsd:string" {
+                AnnotationValue::Literal(Literal::Simple { literal })
+            } else {
+                AnnotationValue::Literal(Literal::Datatype {
+                    literal,
+                    datatype_iri: b.iri(expand_datatype(dt, ctx)),
+                })
+            }
+        }
+        _ => return None,
+    };
+    Some(Annotation {
+        ap,
+        av,
+        ann: Default::default(),
+    })
 }
 
 /// `[Term]` → DeclareClass + shared metadata annotations + is_a / relationship

@@ -1,0 +1,6 @@
+format-version: 1.2
+data-version: http://www.example.com/viri
+ontology: http://www.example.com/iri
+property_value: http://www.example.com/other/declared "A declared property" xsd:string
+property_value: http://www.example.com/other/text "A \"quoted\" value" xsd:string
+

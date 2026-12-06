@@ -717,7 +717,7 @@ fn flush<A: ForIRI>(
 /// fallback, even when clause_lines/header_line emit nothing for a given
 /// instance of one. Declarations are deliberately never emitted at all (the
 /// reader re-derives them from what references them, see module doc).
-/// AnnotationAssertion/OntologyAnnotation are excluded wholesale rather than
+/// AnnotationAssertion is excluded wholesale rather than
 /// case-by-case: `oboInOwl:id` is handled via the separate `ids` bookkeeping
 /// map, and builtin-property `rdfs:label`s are re-derived by the reader's
 /// `builtin_labels` pass -- both silently produce no clause today, and
@@ -734,7 +734,6 @@ fn is_never_axiom_fallback<A: ForIRI>(c: &Component<A>) -> bool {
             | Component::DeclareNamedIndividual(_)
             | Component::DeclareDatatype(_)
             | Component::AnnotationAssertion(_)
-            | Component::OntologyAnnotation(_)
             | Component::DocIRI(_)
     )
 }
@@ -832,6 +831,16 @@ fn header_line<A: ForIRI>(ac: &AnnotatedComponent<A>, cz: &impl Fn(&str) -> Stri
                     vec![format!("default-namespace: {v}")]
                 }
                 _ if ap == RDFS_COMMENT => vec![format!("remark: {}", esc_unquoted(&v))],
+                // A `property_value:` holds neither a language nor nested
+                // annotations; those, and anonymous values, go to `owl-axioms:`.
+                _ if oa.0.ann.is_empty()
+                    && ac.ann.is_empty()
+                    && !matches!(oa.0.av, AnnotationValue::Literal(Literal::Language { .. })) =>
+                {
+                    property_value_clause(ap, &oa.0.av, cz)
+                        .into_iter()
+                        .collect()
+                }
                 _ => vec![],
             }
         }
@@ -1144,29 +1153,35 @@ fn annotation_clause<A: ForIRI>(
         _ if ap == IAO_REPLACED_BY => format!("replaced_by: {}", av_iri(av, cz)?),
         _ if ap == OWL_DEPRECATED => "is_obsolete: true".to_string(),
         _ if ap == format!("{OIO}id") || ap == format!("{OIO}shorthand") => return None,
-        // property_value: relation + IRI target or (typed) literal.
-        _ => match av {
-            AnnotationValue::IRI(i) => format!("property_value: {} {}", cz(ap), cz(i.as_ref())),
-            AnnotationValue::Literal(Literal::Datatype {
-                literal,
-                datatype_iri,
-            }) => format!(
-                "property_value: {} \"{}\" {}",
-                cz(ap),
-                esc_quoted(literal),
-                cz(datatype_iri.as_ref())
-            ),
-            AnnotationValue::Literal(l) => {
-                format!(
-                    "property_value: {} \"{}\" xsd:string",
-                    cz(ap),
-                    esc_quoted(&literal_text(l))
-                )
-            }
-            _ => return None,
-        },
+        _ => property_value_clause(ap, av, cz)?,
     };
     Some(format!("{base}{quals}"))
+}
+
+/// A `property_value:` clause: relation + IRI target or (typed) literal.
+fn property_value_clause<A: ForIRI>(
+    ap: &str,
+    av: &AnnotationValue<A>,
+    cz: &impl Fn(&str) -> String,
+) -> Option<String> {
+    Some(match av {
+        AnnotationValue::IRI(i) => format!("property_value: {} {}", cz(ap), cz(i.as_ref())),
+        AnnotationValue::Literal(Literal::Datatype {
+            literal,
+            datatype_iri,
+        }) => format!(
+            "property_value: {} \"{}\" {}",
+            cz(ap),
+            esc_quoted(literal),
+            cz(datatype_iri.as_ref())
+        ),
+        AnnotationValue::Literal(l) => format!(
+            "property_value: {} \"{}\" xsd:string",
+            cz(ap),
+            esc_quoted(&literal_text(l))
+        ),
+        _ => return None,
+    })
 }
 
 /// The trailing `{key="value", …}` block for a meta clause: every axiom
@@ -1484,6 +1499,73 @@ mod tests {
             ont.iter().cloned().collect();
         let out = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
         assert_eq!(axioms(&ont), axioms(&read(&out)), "{out}");
+    }
+
+    /// Ontology annotations are written as `property_value:`, or to
+    /// `owl-axioms:` where that cannot hold them, whether or not their
+    /// property is declared.
+    #[test]
+    fn ontology_annotations_round_trip() {
+        use crate::io::StreamComponent;
+        use crate::model::*;
+        let b = Build::new_rc();
+        let iri = b.iri("http://purl.obolibrary.org/obo/t.owl");
+        let comps: Vec<AnnotatedComponent<RcStr>> = vec![
+            OntologyID {
+                iri: Some(iri),
+                viri: None,
+            }
+            .into(),
+            OntologyAnnotation(Annotation {
+                ap: b.annotation_property("http://purl.org/dc/elements/1.1/title"),
+                av: AnnotationValue::Literal(Literal::Simple {
+                    literal: "A title".to_string(),
+                }),
+                ann: Default::default(),
+            })
+            .into(),
+            OntologyAnnotation(Annotation {
+                ap: b.annotation_property("http://www.example.com/seen"),
+                av: AnnotationValue::IRI(b.iri("http://www.example.com/x")),
+                ann: Default::default(),
+            })
+            .into(),
+        ];
+        let mut comps = comps;
+        comps.push(
+            OntologyAnnotation(Annotation {
+                ap: b.annotation_property("http://purl.org/dc/elements/1.1/description"),
+                av: AnnotationValue::Literal(Literal::Language {
+                    literal: "Une description".to_string(),
+                    lang: "fr".to_string(),
+                }),
+                ann: Default::default(),
+            })
+            .into(),
+        );
+        let annotations = |ont: &SetOntology<RcStr>| -> BTreeSet<String> {
+            ont.iter()
+                .filter(|ac| matches!(ac.component, Component::OntologyAnnotation(_)))
+                .map(|ac| format!("{ac:?}"))
+                .collect()
+        };
+        let expected = annotations(&comps.iter().cloned().collect());
+
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> =
+            comps.iter().cloned().collect();
+        let batch = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        let items = comps
+            .into_iter()
+            .map(|ac| Ok(StreamComponent::Component(ac)));
+        let streamed =
+            String::from_utf8(super::write_stream_chunked(Vec::new(), items, 1).unwrap()).unwrap();
+        for out in [batch, streamed] {
+            assert!(
+                out.contains("property_value: http://www.example.com/seen"),
+                "{out}"
+            );
+            assert_eq!(expected, annotations(&read(&out)), "{out}");
+        }
     }
 
     /// An annotation property with no oboInOwl:id reads back as one, not as

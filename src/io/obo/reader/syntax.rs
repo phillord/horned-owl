@@ -126,6 +126,8 @@ pub(super) struct HeaderClause<'a> {
     pub tag: Tag,
     pub val: Option<&'a str>,
     pub val2: Option<&'a str>,
+    /// The value of a `property_value:`.
+    pub pv: Option<Val<'a>>,
 }
 
 #[derive(Clone, Debug)]
@@ -656,7 +658,12 @@ fn header_clause(s: &str) -> PResult<'_, HeaderClause<'_>> {
             None => (t, None),
         }
     }
-    let clause = |tag, val, val2| HeaderClause { tag, val, val2 };
+    let clause = |tag, val, val2| HeaderClause {
+        tag,
+        val,
+        val2,
+        pv: None,
+    };
 
     if let Some((tag, n)) = header_tag(s) {
         let word = &s[..n];
@@ -725,8 +732,10 @@ fn header_clause(s: &str) -> PResult<'_, HeaderClause<'_>> {
             }
             _ => {
                 // property_value:
-                let (r, _) = property_value(skip(rest))?;
-                Some((r, clause(Tag::PropertyValue, None, None)))
+                let (r, pv) = property_value(skip(rest))?;
+                let mut c = clause(Tag::PropertyValue, None, None);
+                c.pv = Some(pv);
+                Some((r, c))
             }
         };
     }
