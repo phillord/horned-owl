@@ -162,8 +162,9 @@ template is included; the binary does **not** load `.env` automatically, so sour
 `roundtrip` does not follow `owl:imports`: it reads, writes and re-reads each file as a single
 document. The `horned` tools always read the import closure of RDF input, so reproducing an RDF
 case with them fails where an import no longer resolves (MIM, MSO and EDDA_PT, for example).
-`--local-only` does not skip imports, it fails instead of fetching them, and there is no
-command-line option for an XML catalogue.
+`--local-only` does not skip imports, it fails instead of fetching them. An XML catalogue
+resolves imports locally: `horned` uses a `catalog-v001.xml` beside a local input automatically,
+or one named with `--catalog` (`--no-catalog` turns the automatic use off).
 
 To reproduce a case, sweep a directory holding just that file. `one.jsonl` holds every diff, and
 `--run-all` includes cases listed in `known_failures.json`:

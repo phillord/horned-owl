@@ -54,9 +54,21 @@ OBO. The `horned` binary, but not the standalone binaries, also accepts these op
 | --- | --- |
 | `--input-format <FORMAT>` | Override format detection; `guess` detects from the content. |
 | `--imports` | Also read the whole `owl:imports` closure (RDF input always does). |
+| `--catalog <FILE>` | Resolve imports through this OASIS XML catalog. Wins over discovery. |
+| `--no-catalog` | Do not look for a catalog beside the input. |
 | `--lax` | Parse leniently. |
 | `--local-only` | Never access the network. |
 | `--remote-body-limit <BYTES>` | Maximum size of each remote document. |
+
+### Catalogs
+
+For an input that is a local file, the commands that read imports (`parse`, `validate`,
+`summary`, `compare`, `convert`, `dump`, `round`, `profile`) use a `catalog-v001.xml` (the Protege
+and ROBOT name) in the input's own directory, if there is one. Other names and other
+directories are not searched. `--catalog <FILE>` names a catalog explicitly and replaces that
+search; `--no-catalog` turns the search off. A catalog that is named or found but cannot be read
+is an error. Remote inputs have no catalog unless `--catalog` is given. OML input finds its own
+catalog and ignores these options, as do `materialize`, `triples` and `unparsed`.
 
 ### Description
 
