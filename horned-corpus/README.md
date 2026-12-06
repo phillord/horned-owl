@@ -158,6 +158,35 @@ template is included; the binary does **not** load `.env` automatically, so sour
   grouped by cause. For a profile run: conformance rates per profile, plus agreement with ROBOT
   when `--robot-ground-truth` was used.
 
+## Imports
+
+`roundtrip` does not follow `owl:imports`: it reads, writes and re-reads each file as a single
+document. The `horned` tools always read the import closure of RDF input, so reproducing an RDF
+case with them fails where an import no longer resolves (MIM, MSO and EDDA_PT, for example).
+`--local-only` does not skip imports, it fails instead of fetching them, and there is no
+command-line option for an XML catalogue.
+
+To reproduce a case, sweep a directory holding just that file. `one.jsonl` holds every diff, and
+`--run-all` includes cases listed in `known_failures.json`:
+
+```sh
+mkdir one && cp /path/to/corpus/MIM.gz one/
+horned-corpus roundtrip --corpus one --out one.jsonl --formats rdf --run-all
+```
+
+To look at the intermediate files with `horned`, first remove the imports from a copy of the
+source. For an OWL/XML source with each `<Import>` on its own line:
+
+```sh
+zcat one/MIM.gz | sed '/<Import>/d' > mim.owx
+horned convert mim.owx --to owl --to-file mim.rdf.owl
+horned convert mim.owx --to ofn --to-file source.ofn
+horned convert mim.rdf.owl --to ofn --to-file reread.ofn
+```
+
+A text diff of the last two also shows differences that `roundtrip` canonicalizes away, such as
+blank node labels.
+
 ## Limitations
 
 - **Turtle is read-only** — Turtle is a source format only, not a round-trip target.
