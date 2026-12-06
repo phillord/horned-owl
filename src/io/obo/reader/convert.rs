@@ -394,13 +394,23 @@ fn meta_assertion<A: ForIRI>(
     }
 }
 
+/// The id of a resource value. The OWL API writes an IRI value as a quoted
+/// string with no datatype, and reads it back as the resource.
+fn resource_id(id: &str) -> String {
+    if id.starts_with('"') {
+        unquote(id)
+    } else {
+        id.to_string()
+    }
+}
+
 /// The annotation a `property_value:` makes.
 fn property_value_ann<A: ForIRI>(val: &Val<'_>, ctx: &Context<'_, A>) -> Option<Annotation<A>> {
     let b = ctx.build;
     let (ap, av) = match val {
         Val::PvResource { rel, id } => (
             b.annotation_property(ctx.expand(rel)),
-            AnnotationValue::IRI(ctx.expand(id)),
+            AnnotationValue::IRI(ctx.expand(&resource_id(id))),
         ),
         Val::PvLiteral {
             rel,

@@ -391,7 +391,17 @@ fn property_value_ann<A: ForIRI>(
     let parts: Vec<_> = pv.clone().into_inner().collect();
     let ap = b.annotation_property(ctx.expand(parts.first()?.as_str()));
     let av = match pv.as_rule() {
-        Rule::ResourcePropertyValue => AnnotationValue::IRI(ctx.expand(parts.get(1)?.as_str())),
+        Rule::ResourcePropertyValue => {
+            // The OWL API writes an IRI value as a quoted string with no
+            // datatype, and reads it back as the resource.
+            let id = parts.get(1)?.as_str();
+            let id = if id.starts_with('"') {
+                unquote(id)
+            } else {
+                id.to_string()
+            };
+            AnnotationValue::IRI(ctx.expand(&id))
+        }
         Rule::LiteralPropertyValue => {
             let litpair = parts.get(1)?;
             let literal = if litpair.as_rule() == Rule::QuotedString {

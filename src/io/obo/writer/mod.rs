@@ -1825,6 +1825,23 @@ mod tests {
         assert_eq!(axioms(&a), axioms(&read(&text)));
     }
 
+    /// The OWL API writes an IRI value as a quoted string with no datatype,
+    /// and reads it back as the IRI.
+    #[test]
+    fn quoted_value_with_no_datatype_is_an_iri() {
+        let doc = "format-version: 1.2\nontology: t\n\
+                   property_value: http://example.org/p \"http://example.org/v\"\n";
+        let a = read(doc);
+        assert!(a.iter().any(|ac| matches!(
+            &ac.component,
+            crate::model::Component::OntologyAnnotation(o)
+                if matches!(&o.0.av, crate::model::AnnotationValue::IRI(i) if i.as_ref() == "http://example.org/v")
+        )));
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> = a.clone().into();
+        let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        assert_eq!(axioms(&a), axioms(&read(&text)), "got:\n{text}");
+    }
+
     /// A `def:`'s dbxref is usually a literal id string, but a source can
     /// hold `hasDbXref` as an IRI instead (e.g. ROBOT emits an ORCID URL as
     /// `rdf:resource`, not a string) -- that must still reach the `[...]`
