@@ -1,0 +1,14 @@
+format-version: 1.2
+data-version: http://www.example.com/viri
+ontology: http://www.example.com/iri
+
+[Term]
+id: A
+disjoint_from: B {comment="a \"quoted\" comment"}
+
+[Typedef]
+id: r
+domain: A {comment="domain"}
+range: B {comment="range"}
+is_a: s {comment="sub property"}
+

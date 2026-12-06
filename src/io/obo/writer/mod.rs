@@ -938,9 +938,10 @@ fn clause_lines<A: ForIRI>(
         }
         Component::DisjointClasses(d) if d.0.len() == 2 => {
             if let (CE::Class(a), CE::Class(b)) = (&d.0[0], &d.0[1]) {
+                let quals = qualifiers(ac, &[], cz);
                 vec![(
                     a.0.as_ref().to_string(),
-                    format!("disjoint_from: {}", cz(b.0.as_ref())),
+                    format!("disjoint_from: {}{quals}", cz(b.0.as_ref())),
                 )]
             } else {
                 vec![]
@@ -953,22 +954,24 @@ fn clause_lines<A: ForIRI>(
                 OPE::ObjectProperty(sup),
             ) = (&s.sub, &s.sup)
             {
+                let quals = qualifiers(ac, &[], cz);
                 vec![(
                     sub.0.as_ref().to_string(),
-                    format!("is_a: {}", cz(sup.0.as_ref())),
+                    format!("is_a: {}{quals}", cz(sup.0.as_ref())),
                 )]
             } else {
                 vec![]
             }
         }
         Component::InverseObjectProperties(a) => {
+            let quals = qualifiers(ac, &[], cz);
             vec![(
                 a.0.0.as_ref().to_string(),
-                format!("inverse_of: {}", cz(a.1.0.as_ref())),
+                format!("inverse_of: {}{quals}", cz(a.1.0.as_ref())),
             )]
         }
-        Component::ObjectPropertyDomain(d) => op_class(&d.ope, &d.ce, "domain", cz),
-        Component::ObjectPropertyRange(r) => op_class(&r.ope, &r.ce, "range", cz),
+        Component::ObjectPropertyDomain(d) => op_class(&d.ope, &d.ce, "domain", ac, cz),
+        Component::ObjectPropertyRange(r) => op_class(&r.ope, &r.ce, "range", ac, cz),
         Component::TransitiveObjectProperty(p) => characteristic(&p.0, "is_transitive", ac, cz),
         Component::SymmetricObjectProperty(p) => characteristic(&p.0, "is_symmetric", ac, cz),
         Component::ReflexiveObjectProperty(p) => characteristic(&p.0, "is_reflexive", ac, cz),
@@ -979,9 +982,10 @@ fn clause_lines<A: ForIRI>(
         }
         Component::ClassAssertion(a) => {
             if let (CE::Class(c), Individual::Named(i)) = (&a.ce, &a.i) {
+                let quals = qualifiers(ac, &[], cz);
                 vec![(
                     i.0.as_ref().to_string(),
-                    format!("instance_of: {}", cz(c.0.as_ref())),
+                    format!("instance_of: {}{quals}", cz(c.0.as_ref())),
                 )]
             } else {
                 vec![]
@@ -991,9 +995,14 @@ fn clause_lines<A: ForIRI>(
             if let (OPE::ObjectProperty(r), Individual::Named(from), Individual::Named(to)) =
                 (&a.ope, &a.from, &a.to)
             {
+                let quals = qualifiers(ac, &[], cz);
                 vec![(
                     from.0.as_ref().to_string(),
-                    format!("relationship: {} {}", cz(r.0.as_ref()), cz(to.0.as_ref())),
+                    format!(
+                        "relationship: {} {}{quals}",
+                        cz(r.0.as_ref()),
+                        cz(to.0.as_ref())
+                    ),
                 )]
             } else {
                 vec![]
@@ -1022,12 +1031,14 @@ fn op_class<A: ForIRI>(
     ope: &OPE<A>,
     ce: &CE<A>,
     tag: &str,
+    ac: &AnnotatedComponent<A>,
     cz: &impl Fn(&str) -> String,
 ) -> Vec<(String, String)> {
     if let (OPE::ObjectProperty(p), CE::Class(c)) = (ope, ce) {
+        let quals = qualifiers(ac, &[], cz);
         vec![(
             p.0.as_ref().to_string(),
-            format!("{tag}: {}", cz(c.0.as_ref())),
+            format!("{tag}: {}{quals}", cz(c.0.as_ref())),
         )]
     } else {
         vec![]
@@ -1225,7 +1236,7 @@ fn qualifiers<A: ForIRI>(
         .iter()
         .filter_map(|a| {
             let key = short_key(a.ap.0.as_ref(), cz);
-            Some(format!("{key}=\"{}\"", av_lit(&a.av)?))
+            Some(format!("{key}=\"{}\"", esc_quoted(&av_lit(&a.av)?)))
         })
         .collect();
     qs.extend(extra.iter().map(|(k, v)| format!("{k}=\"{v}\"")));
@@ -1456,6 +1467,23 @@ mod tests {
         .unwrap();
         assert!(out.contains("[Typedef]\nid: BFO:0000050"), "{out}");
         assert!(!out.contains("[Term]"), "{out}");
+    }
+
+    /// The annotated clauses the OWL API cannot write to every format of a
+    /// fixture keep their annotations as qualifiers too.
+    #[test]
+    fn instance_and_inverse_annotations_round_trip() {
+        let ont = read(
+            "ontology: t\n\n[Instance]\nid: T:1\ninstance_of: T:2 {comment=\"a \\\"b\\\"\"}\n\
+             relationship: T:3 T:4 {comment=\"fact\"}\n\n\
+             [Typedef]\nid: T:5\ninverse_of: T:6 {comment=\"inverse\"}\n",
+        );
+        let annotated = ont.iter().filter(|ac| !ac.ann.is_empty()).count();
+        assert_eq!(annotated, 3, "{ont:?}");
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> =
+            ont.iter().cloned().collect();
+        let out = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        assert_eq!(axioms(&ont), axioms(&read(&out)), "{out}");
     }
 
     /// An annotation property with no oboInOwl:id reads back as one, not as

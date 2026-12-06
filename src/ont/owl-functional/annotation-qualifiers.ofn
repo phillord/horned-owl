@@ -1,0 +1,39 @@
+Prefix(:=<http://www.example.com/iri#>)
+Prefix(o:=<http://www.example.com/iri#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(rdf:=<http://www.w3.org/1999/02/22-rdf-syntax-ns#>)
+Prefix(xml:=<http://www.w3.org/XML/1998/namespace>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Prefix(rdfs:=<http://www.w3.org/2000/01/rdf-schema#>)
+
+
+Ontology(<http://www.example.com/iri>
+<http://www.example.com/viri>
+
+Declaration(Class(o:A))
+Declaration(Class(o:B))
+Declaration(ObjectProperty(o:r))
+Declaration(ObjectProperty(o:s))
+
+############################
+#   Object Properties
+############################
+
+# Object Property: <http://www.example.com/iri#r> (<http://www.example.com/iri#r>)
+
+SubObjectPropertyOf(Annotation(rdfs:comment "sub property"@en) o:r o:s)
+ObjectPropertyDomain(Annotation(rdfs:comment "domain"@en) o:r o:A)
+ObjectPropertyRange(Annotation(rdfs:comment "range"@en) o:r o:B)
+
+
+
+############################
+#   Classes
+############################
+
+# Class: <http://www.example.com/iri#A> (<http://www.example.com/iri#A>)
+
+DisjointClasses(Annotation(rdfs:comment "a \"quoted\" comment"@en) o:A o:B)
+
+
+)
