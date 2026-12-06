@@ -37,9 +37,9 @@ pub struct RDFWriterConfiguration {
     /// - IRIs are written out as-is, without the RFC 3987 escaping scan
     ///   added for #232; this is the pre-#232 (fast) behaviour.
     /// - undeclared classes in `EquivalentClasses` are typed `owl:Class`,
-    ///   and (except by [`write_stream`]) undeclared properties are
-    ///   declared according to their use, as neither can otherwise be read
-    ///   back.
+    ///   and undeclared properties are declared according to their use, as
+    ///   neither can otherwise be read back. [`write_stream`] writes these
+    ///   after the last component.
     ///
     /// In strict mode: the axioms above are silently dropped instead,
     /// nothing is declared, and
@@ -754,52 +754,72 @@ impl<A: ForIRI> crate::visitor::immutable::Visit<A> for PropertyUsage<A> {
     }
 }
 
-/// Declarations for the entities that are used but never declared, where
-/// the output cannot be read back without them: all properties, and the
-/// classes in `EquivalentClasses`.
+/// Collects the entities that are used but never declared, where the
+/// output cannot be read back without declarations: all properties, and
+/// the classes in `EquivalentClasses`.
 ///
-/// The kind of a property is inferred from usage with the RDF reader's precedence: an
-/// object property beats a data property, which beats an annotation
-/// property. Properties declared as any kind are left alone.
+/// The kind of a property is inferred from usage with the RDF reader's
+/// precedence: an object property beats a data property, which beats an
+/// annotation property. Properties declared as any kind are left alone.
+struct UndeclaredUsage<A: ForIRI> {
+    properties: crate::visitor::immutable::Walk<A, PropertyUsage<A>>,
+    classes: EquivalentClassUsage<A>,
+}
+
+impl<A: ForIRI> UndeclaredUsage<A> {
+    fn new() -> Self {
+        UndeclaredUsage {
+            properties: crate::visitor::immutable::Walk::new(PropertyUsage {
+                declared: HashSet::new(),
+                object: BTreeSet::new(),
+                data: BTreeSet::new(),
+                annotation: BTreeSet::new(),
+            }),
+            classes: EquivalentClassUsage::default(),
+        }
+    }
+
+    fn add(&mut self, cmp: &AnnotatedComponent<A>) {
+        self.properties.annotated_component(cmp);
+        self.classes.add(&cmp.component);
+    }
+
+    fn into_declarations(self) -> Vec<Component<A>> {
+        let u = self.properties.into_visit();
+
+        // Built-in vocabulary such as rdfs:label needs no declaration.
+        let open = |i: &IRI<A>| {
+            !u.declared.contains(i)
+                && Vocab::lookup(i.as_ref()).is_none()
+                && !is_annotation_builtin(i.as_ref())
+        };
+
+        let mut out: Vec<Component<A>> = self.classes.undeclared().collect();
+        for iri in u.object.iter().filter(|i| open(i)) {
+            out.push(DeclareObjectProperty(ObjectProperty(iri.clone())).into());
+        }
+        for iri in u.data.iter().filter(|i| open(i) && !u.object.contains(*i)) {
+            out.push(DeclareDataProperty(DataProperty(iri.clone())).into());
+        }
+        for iri in u
+            .annotation
+            .iter()
+            .filter(|i| open(i) && !u.object.contains(*i) && !u.data.contains(*i))
+        {
+            out.push(DeclareAnnotationProperty(AnnotationProperty(iri.clone())).into());
+        }
+        out
+    }
+}
+
 fn undeclared_entities<A: ForIRI, AA: ForIndex<A>>(
     ont: &ComponentMappedOntology<A, AA>,
 ) -> Vec<Component<A>> {
-    let mut walk = crate::visitor::immutable::Walk::new(PropertyUsage {
-        declared: HashSet::new(),
-        object: BTreeSet::new(),
-        data: BTreeSet::new(),
-        annotation: BTreeSet::new(),
-    });
-    let mut classes = EquivalentClassUsage::default();
+    let mut usage = UndeclaredUsage::new();
     for cmp in ont.i().iter() {
-        let cmp: &AnnotatedComponent<A> = cmp.borrow();
-        walk.annotated_component(cmp);
-        classes.add(&cmp.component);
+        usage.add(cmp.borrow());
     }
-    let u = walk.into_visit();
-
-    // Built-in vocabulary such as rdfs:label needs no declaration.
-    let open = |i: &IRI<A>| {
-        !u.declared.contains(i)
-            && Vocab::lookup(i.as_ref()).is_none()
-            && !is_annotation_builtin(i.as_ref())
-    };
-
-    let mut out: Vec<Component<A>> = classes.undeclared().collect();
-    for iri in u.object.iter().filter(|i| open(i)) {
-        out.push(DeclareObjectProperty(ObjectProperty(iri.clone())).into());
-    }
-    for iri in u.data.iter().filter(|i| open(i) && !u.object.contains(*i)) {
-        out.push(DeclareDataProperty(DataProperty(iri.clone())).into());
-    }
-    for iri in u
-        .annotation
-        .iter()
-        .filter(|i| open(i) && !u.object.contains(*i) && !u.data.contains(*i))
-    {
-        out.push(DeclareAnnotationProperty(AnnotationProperty(iri.clone())).into());
-    }
-    out
+    usage.into_declarations()
 }
 
 impl<A: ForIRI, F: RdfFormatter<A, W>, W: Write> Render<A, F, (), W> for AnnotatedComponent<A> {
@@ -2163,8 +2183,9 @@ render! {
 /// same ordering `write` already guarantees). Without one, they are written
 /// on a blank node.
 ///
-/// In lax mode, the types of any undeclared classes in `EquivalentClasses`
-/// are written after the last component.
+/// In lax mode, declarations for any undeclared properties, and the types
+/// of any undeclared classes in `EquivalentClasses`, are written after the
+/// last component; memory grows with the number of distinct properties.
 pub fn write_stream<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W>, W: Write>(
     formatter: F,
     components: impl StreamOntology<A, AA>,
@@ -2183,7 +2204,7 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
         ..NodeGenerator::default()
     };
     let mut ontology_node: Option<PNamedOrBlankNode<A>> = None;
-    let mut classes = EquivalentClassUsage::default();
+    let mut usage = UndeclaredUsage::new();
 
     for item in components {
         let ac = match item? {
@@ -2191,6 +2212,9 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
             StreamComponent::Prefix(..) => continue,
         };
         let ac: &AnnotatedComponent<A> = ac.borrow();
+        if ng.lax {
+            usage.add(ac);
+        }
 
         match &ac.component {
             Component::OntologyID(id) => {
@@ -2222,17 +2246,14 @@ pub fn write_stream_with_config<A: ForIRI, AA: ForIndex<A>, F: RdfFormatter<A, W
                 ng.keep_this_bn(node);
                 oa.0.render(&mut formatter, &mut ng)?;
             }
-            _ => {
-                if ng.lax {
-                    classes.add(&ac.component);
-                }
-                ac.render(&mut formatter, &mut ng)?;
-            }
+            _ => ac.render(&mut formatter, &mut ng)?,
         }
     }
 
-    for cmp in classes.undeclared() {
-        AnnotatedComponent::from(cmp).render(&mut formatter, &mut ng)?;
+    if ng.lax {
+        for cmp in usage.into_declarations() {
+            AnnotatedComponent::from(cmp).render(&mut formatter, &mut ng)?;
+        }
     }
 
     Ok(formatter.finish()?)
@@ -2787,6 +2808,50 @@ mod test {
             &ac.component,
             Component::DeclareAnnotationProperty(d) if d.0.0.as_ref() == "http://example.com/o#op"
         )));
+    }
+
+    fn stream_undeclared_property_subclassof(lax: bool) -> Vec<u8> {
+        let b = Build::new_rc();
+        let a = b.class("http://example.com/o#A");
+        let items: Vec<crate::io::Result<StreamComponent<AnnotatedComponent<RcStr>>>> = vec![
+            Ok(StreamComponent::Component(DeclareClass(a.clone()).into())),
+            Ok(StreamComponent::Component(
+                SubClassOf {
+                    sub: ClassExpression::Class(a.clone()),
+                    sup: ClassExpression::ObjectSomeValuesFrom {
+                        ope: b.object_property("http://example.com/o#op").into(),
+                        bce: Box::new(ClassExpression::Class(a)),
+                    },
+                }
+                .into(),
+            )),
+        ];
+        let formatter = WriterQuadSerializerAdaptor::new(
+            RdfSerializer::from_format(oxrdfio::RdfFormat::RdfXml).for_writer(Vec::new()),
+        );
+        write_stream_with_config(formatter, items.into_iter(), RDFWriterConfiguration { lax })
+            .unwrap()
+    }
+
+    #[rstest]
+    fn lax_stream_declares_undeclared_properties(#[values(false, true)] strict_reader: bool) {
+        let out = stream_undeclared_property_subclassof(true);
+        let round = read_ok_with(&mut &out[..], !strict_reader);
+        assert!(round.iter().any(|ac| matches!(
+            &ac.component,
+            Component::DeclareObjectProperty(d) if d.0.0.as_ref() == "http://example.com/o#op"
+        )));
+        assert!(
+            round
+                .iter()
+                .any(|ac| ac.component.kind() == ComponentKind::SubClassOf)
+        );
+    }
+
+    #[test]
+    fn strict_stream_does_not_declare_undeclared_properties() {
+        let out = String::from_utf8(stream_undeclared_property_subclassof(false)).unwrap();
+        assert!(!out.contains("ObjectProperty"), "{out}");
     }
 
     #[test]
