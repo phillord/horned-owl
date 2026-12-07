@@ -16,7 +16,7 @@
 
 use crate::known_failures::{self, KnownFailure};
 use crate::model::*;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 /// How many worst-case (highest `n_unknown`) rows to surface in
@@ -29,6 +29,10 @@ const TOP_N: usize = 20;
 /// outright by `run_bytes` or (under `--run-all`) actually attempted.
 pub fn report(records: &[Record], out_dir: &Path, known: &[KnownFailure]) -> anyhow::Result<()> {
     std::fs::create_dir_all(out_dir)?;
+    if comparisons(records).next().is_some() {
+        write_comparisons_csv(records, &out_dir.join("comparisons.csv"))?;
+    }
+
     // cases.csv
     let mut w = csv::Writer::from_path(out_dir.join("cases.csv"))?;
     w.write_record([
@@ -222,6 +226,181 @@ fn reasonings(records: &[Record]) -> impl Iterator<Item = &ReasonResult> {
         Record::Reason(r) => Some(r),
         _ => None,
     })
+}
+
+fn comparisons(records: &[Record]) -> impl Iterator<Item = &Comparison> {
+    records.iter().filter_map(|r| match r {
+        Record::Comparison(c) => Some(c),
+        _ => None,
+    })
+}
+
+/// How one reasoner's answers came out against one reference's.
+#[derive(Default)]
+struct ComparisonStats {
+    compared: usize,
+    identical: usize,
+    /// Different only by what an incomplete reasoner missed.
+    excused: usize,
+    disagree: usize,
+}
+
+fn by_comparison(records: &[Record]) -> BTreeMap<(Reasoner, Reasoner), ComparisonStats> {
+    let mut out: BTreeMap<_, ComparisonStats> = BTreeMap::new();
+    for c in comparisons(records) {
+        let e = out.entry((c.reasoner, c.reference)).or_default();
+        e.compared += 1;
+        if c.disagrees() {
+            e.disagree += 1;
+        } else if c.differs() {
+            e.excused += 1;
+        } else {
+            e.identical += 1;
+        }
+    }
+    out
+}
+
+/// Every disagreement, inconsistency first, then by the number of differences.
+fn disagreements(records: &[Record]) -> Vec<&Comparison> {
+    let size = |c: &Comparison| {
+        c.unsatisfiable.missing
+            + c.unsatisfiable.extra
+            + c.subsumptions.missing
+            + c.subsumptions.extra
+    };
+    let mut v: Vec<&Comparison> = comparisons(records).filter(|c| c.disagrees()).collect();
+    v.sort_by_key(|c| {
+        (
+            c.consistent == c.reference_consistent,
+            std::cmp::Reverse(size(c)),
+            &c.ontology,
+            c.reasoner,
+        )
+    });
+    v
+}
+
+fn consistency(consistent: bool) -> &'static str {
+    if consistent {
+        "consistent"
+    } else {
+        "inconsistent"
+    }
+}
+
+fn render_comparison_md(records: &[Record], s: &mut String) {
+    let stats = by_comparison(records);
+    if stats.is_empty() {
+        return;
+    }
+    s.push_str("### Comparison\n\n");
+    s.push_str(
+        "Consistency, unsatisfiable classes and direct subsumptions, each against the \
+         reference: HermiT, else JFact, else ELK where the ontology is in OWL 2 EL. \
+         ELK outside EL is incomplete, so what it alone misses is not a disagreement.\n\n",
+    );
+    s.push_str(
+        "| Reasoner | Reference | Compared | Identical | Missing only (incomplete) | Disagree |\n",
+    );
+    s.push_str("|---|---|---|---|---|---|\n");
+    for ((r, reference), st) in stats {
+        s.push_str(&format!(
+            "| {} | {} | {} | {} | {} | {} |\n",
+            reasoner_name(r),
+            reasoner_name(reference),
+            st.compared,
+            st.identical,
+            st.excused,
+            st.disagree,
+        ));
+    }
+    s.push('\n');
+
+    let reasoned: BTreeSet<&str> = reasonings(records).map(|r| r.ontology.as_str()).collect();
+    let compared: BTreeSet<&str> = comparisons(records).map(|c| c.ontology.as_str()).collect();
+    s.push_str(&format!(
+        "Compared {} of {} ontologies; one needs a reference answer and a second one.\n\n",
+        compared.len(),
+        reasoned.len(),
+    ));
+
+    let dis = disagreements(records);
+    if dis.is_empty() {
+        return;
+    }
+    s.push_str(&format!(
+        "### Disagreements\n\n{} in all, {} shown; `comparisons.csv` has every comparison. \
+         `-` is missing from the reference's answer, `+` is extra.\n\n",
+        dis.len(),
+        dis.len().min(TOP_N),
+    ));
+    s.push_str(
+        "| Ontology | Reasoner | Consistency | Unsatisfiable -/+ | Subsumptions -/+ | Example |\n",
+    );
+    s.push_str("|---|---|---|---|---|---|\n");
+    for c in dis.into_iter().take(TOP_N) {
+        let consistency = if c.consistent == c.reference_consistent {
+            "same".to_string()
+        } else {
+            format!(
+                "{}, reference {}",
+                consistency(c.consistent),
+                consistency(c.reference_consistent)
+            )
+        };
+        let example = c
+            .unsatisfiable
+            .sample
+            .first()
+            .or(c.subsumptions.sample.first())
+            .map(|x| x.replace('|', "\\|"))
+            .unwrap_or_default();
+        s.push_str(&format!(
+            "| {} | {} | {consistency} | {}/{} | {}/{} | {example} |\n",
+            c.ontology,
+            reasoner_name(c.reasoner),
+            c.unsatisfiable.missing,
+            c.unsatisfiable.extra,
+            c.subsumptions.missing,
+            c.subsumptions.extra,
+        ));
+    }
+    s.push('\n');
+}
+
+fn write_comparisons_csv(records: &[Record], path: &Path) -> anyhow::Result<()> {
+    let mut w = csv::Writer::from_path(path)?;
+    w.write_record([
+        "ontology",
+        "reasoner",
+        "reference",
+        "disagrees",
+        "consistent",
+        "reference_consistent",
+        "incomplete",
+        "unsat_missing",
+        "unsat_extra",
+        "sub_missing",
+        "sub_extra",
+    ])?;
+    for c in comparisons(records) {
+        w.write_record([
+            c.ontology.clone(),
+            reasoner_name(c.reasoner).into(),
+            reasoner_name(c.reference).into(),
+            c.disagrees().to_string(),
+            c.consistent.to_string(),
+            c.reference_consistent.to_string(),
+            c.incomplete.to_string(),
+            c.unsatisfiable.missing.to_string(),
+            c.unsatisfiable.extra.to_string(),
+            c.subsumptions.missing.to_string(),
+            c.subsumptions.extra.to_string(),
+        ])?;
+    }
+    w.flush()?;
+    Ok(())
 }
 
 fn profile_checks(records: &[Record]) -> impl Iterator<Item = &ProfileCheckResult> {
@@ -546,6 +725,17 @@ fn summarize(records: &[Record], known: &[KnownFailure]) -> serde_json::Value {
         "category_totals": category_totals,
         "top_unknown": top,
         "by_reasoner": reason,
+        "comparisons": by_comparison(records)
+            .into_iter()
+            .map(|((r, reference), st)| serde_json::json!({
+                "reasoner": reasoner_name(r),
+                "reference": reasoner_name(reference),
+                "compared": st.compared,
+                "identical": st.identical,
+                "missing_only": st.excused,
+                "disagree": st.disagree,
+            }))
+            .collect::<Vec<_>>(),
         "known_failures": known_list,
     })
 }
@@ -559,7 +749,9 @@ fn render_reason_md(records: &[Record], s: &mut String) {
          Times include that fixed overhead and are only fair compared against each \
          other.\n\n",
     );
-    s.push_str("| Reasoner | Ontologies | OK | Inconsistent | Timeout | Failed | Median OK |\n");
+    s.push_str(
+        "| Reasoner | Ontologies | OK | Inconsistent or incoherent | Timeout | Failed | Median OK |\n",
+    );
     s.push_str("|---|---|---|---|---|---|---|\n");
     for (r, st) in by_reasoner(records) {
         s.push_str(&format!(
@@ -576,6 +768,8 @@ fn render_reason_md(records: &[Record], s: &mut String) {
         ));
     }
     s.push('\n');
+
+    render_comparison_md(records, s);
 
     let dis = axiom_disagreements(records);
     if !dis.is_empty() {
@@ -1249,5 +1443,41 @@ annotation_loss,benign_blanknode,n_unknown,write_us,reread_us,benign_normalised"
 
         let md = std::fs::read_to_string(dir.join("report.md")).unwrap();
         assert!(md.contains("unk-onto"));
+    }
+
+    #[test]
+    fn comparisons_are_reported() {
+        let comparison = |ont: &str, incomplete, missing, extra| {
+            Record::Comparison(Comparison {
+                ontology: ont.into(),
+                reasoner: Reasoner::Elk,
+                reference: Reasoner::HermiT,
+                consistent: true,
+                reference_consistent: true,
+                incomplete,
+                unsatisfiable: Difference::default(),
+                subsumptions: Difference {
+                    missing,
+                    extra,
+                    sample: vec!["+A < B".into()],
+                },
+            })
+        };
+        let mut recs: Vec<Record> = ["same", "excused", "wrong", "alone"]
+            .iter()
+            .map(|o| reason_rec(o, Reasoner::HermiT, ReasonOutcome::Ok, 1, None))
+            .collect();
+        recs.push(comparison("same", false, 0, 0));
+        recs.push(comparison("excused", true, 2, 0));
+        recs.push(comparison("wrong", false, 0, 1));
+
+        let md = render_md(&recs, &[]);
+        assert!(md.contains("| ELK | HermiT | 3 | 1 | 1 | 1 |"), "{md}");
+        assert!(md.contains("Compared 3 of 4 ontologies"), "{md}");
+        assert!(
+            md.contains("| wrong | ELK | same | 0/0 | 0/1 | +A < B |"),
+            "{md}"
+        );
+        assert!(!md.contains("| excused |"), "{md}");
     }
 }

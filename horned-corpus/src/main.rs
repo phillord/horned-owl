@@ -136,11 +136,13 @@ enum Cmd {
         #[arg(long = "robot-ground-truth")]
         robot_ground_truth: bool,
     },
-    /// Reason over every ontology in a corpus, via ROBOT.
+    /// Reason over every ontology in a corpus, via ROBOT's reasoners, and
+    /// compare their consistency, unsatisfiable classes and direct
+    /// subsumptions.
     ///
     /// Each ontology costs a JVM startup per reasoner, so this is much
     /// slower than the other sweeps -- budget accordingly and use
-    /// --max-bytes.
+    /// --max-bytes. Needs a JDK.
     Reason {
         /// Directory of ontologies to sweep, as for `roundtrip`.
         #[arg(long)]
@@ -166,10 +168,13 @@ enum Cmd {
         /// Override the horned-owl version recorded in the run header.
         #[arg(long = "horned-owl-rev")]
         horned_owl_rev: Option<String>,
+        /// Print a line to stderr as each file is started.
+        #[arg(long)]
+        progress: bool,
     },
     /// Aggregate a run's JSONL output into a report directory.
     Report {
-        /// JSONL file produced by `roundtrip` or `profile`.
+        /// JSONL file produced by `roundtrip`, `profile` or `reason`.
         #[arg(long = "in")]
         input: PathBuf,
         /// Directory to write cases.csv, summary.json and report.md into.
@@ -462,8 +467,9 @@ fn main() -> anyhow::Result<()> {
             jobs,
             max_bytes,
             horned_owl_rev,
+            progress,
         } => {
-            let rs = parse_reasoners(&reasoners)?;
+            let backends = horned_corpus::reason::backends(&parse_reasoners(&reasoners)?)?;
             let budget = std::time::Duration::from_secs(timeout);
             sweep(
                 &dir,
@@ -471,8 +477,8 @@ fn main() -> anyhow::Result<()> {
                 jobs,
                 max_bytes,
                 horned_owl_rev.as_deref(),
-                None,
-                |name, bytes| horned_corpus::reason::reason_bytes(name, bytes, &rs, budget),
+                progress.then_some("reason"),
+                |name, bytes| horned_corpus::reason::reason_bytes(name, bytes, &backends, budget),
             )?;
         }
         Cmd::Profile {

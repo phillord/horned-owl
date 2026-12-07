@@ -170,20 +170,13 @@ pub struct ProfileCheckResult {
 
 /// A reasoner the `reason` sweep can run an ontology through.
 ///
-/// All three are reached via ROBOT (so, the OWL API implementations). The
-/// Rust reasoners -- whelk-rs, rustdl, hermit-rs -- are not here yet: they
-/// all pin `horned-owl ^1.4` while this workspace is on 3.0, so depending on
-/// one pulls in a second, incompatible copy of horned-owl rather than
-/// sharing ours. Each has a natural counterpart below to compare against
-/// once that gap closes: whelk-rs against ELK, rustdl and hermit-rs against
-/// HermiT.
+/// All three are the OWL API implementations in ROBOT's jar.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Reasoner {
-    /// OWL 2 EL, the reasoner whelk-rs shares its algorithm lineage with.
+    /// OWL 2 EL.
     Elk,
-    /// OWL 2 DL by hypertableau; what rustdl targets parity with, and what
-    /// hermit-rs is a port of.
+    /// OWL 2 DL by hypertableau.
     // Named explicitly: deriving snake_case from `HermiT`/`JFact` yields
     // `hermi_t`/`j_fact` in the results file.
     #[serde(rename = "hermit")]
@@ -220,13 +213,55 @@ pub struct ReasonResult {
     /// which is a large fixed cost, so these are only fair compared against
     /// each other, not against an in-process Rust reasoner.
     pub elapsed_ms: u64,
-    /// Axioms in the reasoned output. `None` if reasoning didn't complete,
-    /// or if the output couldn't be read back. Comparable across reasoners
-    /// on the same ontology: a materially lower count from one of them is
-    /// worth looking at.
+    /// Axioms in `robot reason`'s output. Only found in older results files;
+    /// a sweep now records a [`Comparison`] instead.
     pub inferred_axioms: Option<usize>,
-    /// First line of ROBOT's error output, when it failed.
+    /// First line of the error, when it failed.
     pub error: Option<String>,
+}
+
+/// Where one reasoner's answer differs from the reference's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+pub struct Difference {
+    /// In the reference's answer only.
+    pub missing: usize,
+    /// In this reasoner's answer only.
+    pub extra: usize,
+    /// A few of each, `-` for missing and `+` for extra.
+    pub sample: Vec<String>,
+}
+
+/// One reasoner's answer for one ontology against the reference reasoner's.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Comparison {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    pub reference: Reasoner,
+    pub consistent: bool,
+    pub reference_consistent: bool,
+    /// The reasoner is not complete for this ontology, so what it misses is
+    /// not a disagreement.
+    pub incomplete: bool,
+    pub unsatisfiable: Difference,
+    pub subsumptions: Difference,
+}
+
+impl Comparison {
+    /// The answers differ in a way the reasoner's completeness does not
+    /// excuse.
+    pub fn disagrees(&self) -> bool {
+        let consistency =
+            self.consistent != self.reference_consistent && (!self.incomplete || !self.consistent);
+        let extra = self.unsatisfiable.extra + self.subsumptions.extra > 0;
+        consistency || extra || (!self.incomplete && self.differs())
+    }
+
+    /// The answers are not identical.
+    pub fn differs(&self) -> bool {
+        self.consistent != self.reference_consistent
+            || self.unsatisfiable.missing + self.unsatisfiable.extra > 0
+            || self.subsumptions.missing + self.subsumptions.extra > 0
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -237,6 +272,7 @@ pub enum Record {
     Case(CaseResult),
     Profile(ProfileCheckResult),
     Reason(ReasonResult),
+    Comparison(Comparison),
 }
 
 #[cfg(test)]

@@ -1,0 +1,254 @@
+//! Comparing reasoners' answers: consistency, unsatisfiable classes and
+//! direct subsumptions.
+
+use crate::model::{Comparison, Difference, Reasoner};
+use std::collections::{BTreeMap, BTreeSet};
+
+const THING: &str = "http://www.w3.org/2002/07/owl#Thing";
+const NOTHING: &str = "http://www.w3.org/2002/07/owl#Nothing";
+
+/// How many differing items a [`Difference`] names.
+const SAMPLE: usize = 3;
+
+/// What one reasoner said about one ontology.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    pub consistent: bool,
+    /// Unsatisfiable named classes, without `owl:Nothing`.
+    pub unsatisfiable: BTreeSet<String>,
+    /// `(sub, super)` pairs of satisfiable named classes where `super` is a
+    /// direct superclass of `sub` or equivalent to it.
+    pub subsumptions: BTreeSet<(String, String)>,
+    /// Whether the reasoner is complete for this ontology.
+    pub complete: bool,
+}
+
+impl Answer {
+    pub fn new(consistent: bool, complete: bool) -> Self {
+        Answer {
+            consistent,
+            unsatisfiable: BTreeSet::new(),
+            subsumptions: BTreeSet::new(),
+            complete,
+        }
+    }
+
+    /// Record an unsatisfiable class.
+    pub fn unsatisfiable(&mut self, class: &str) {
+        if class != NOTHING {
+            self.unsatisfiable.insert(class.into());
+        }
+    }
+
+    /// Record a direct or equivalent superclass. Trivial pairs are dropped.
+    pub fn subsumption(&mut self, sub: &str, sup: &str) {
+        if sub != sup && sub != NOTHING && sup != THING && sup != NOTHING {
+            self.subsumptions.insert((sub.into(), sup.into()));
+        }
+    }
+}
+
+/// Compare every answer for one ontology with the reference's: the first of
+/// [`Reasoner::REFERENCES`] with a complete answer. Empty if there is none.
+pub fn compare(ontology: &str, answers: &[(Reasoner, Answer)]) -> Vec<Comparison> {
+    let Some((reference, expected)) = Reasoner::REFERENCES.iter().find_map(|r| {
+        answers
+            .iter()
+            .find(|(a, answer)| a == r && answer.complete)
+            .map(|(a, answer)| (*a, answer))
+    }) else {
+        return Vec::new();
+    };
+
+    answers
+        .iter()
+        .filter(|(r, _)| *r != reference)
+        .map(|(reasoner, actual)| {
+            let mut c = Comparison {
+                ontology: ontology.into(),
+                reasoner: *reasoner,
+                reference,
+                consistent: actual.consistent,
+                reference_consistent: expected.consistent,
+                incomplete: !actual.complete,
+                unsatisfiable: Difference::default(),
+                subsumptions: Difference::default(),
+            };
+            // An inconsistent ontology has no hierarchy to compare.
+            if actual.consistent && expected.consistent {
+                c.unsatisfiable = unsatisfiable_difference(expected, actual);
+                c.subsumptions = subsumption_difference(expected, actual);
+            }
+            c
+        })
+        .collect()
+}
+
+fn difference<T: Ord>(missing: Vec<&T>, extra: Vec<&T>, show: impl Fn(&T) -> String) -> Difference {
+    Difference {
+        missing: missing.len(),
+        extra: extra.len(),
+        sample: extra
+            .iter()
+            .map(|x| format!("+{}", show(x)))
+            .take(SAMPLE)
+            .chain(missing.iter().map(|x| format!("-{}", show(x))).take(SAMPLE))
+            .collect(),
+    }
+}
+
+fn unsatisfiable_difference(expected: &Answer, actual: &Answer) -> Difference {
+    difference(
+        expected
+            .unsatisfiable
+            .difference(&actual.unsatisfiable)
+            .collect(),
+        actual
+            .unsatisfiable
+            .difference(&expected.unsatisfiable)
+            .collect(),
+        Clone::clone,
+    )
+}
+
+/// Pairs whose subclass is unsatisfiable to either side are left to the
+/// unsatisfiable difference. An incomplete reasoner that misses a class
+/// reports a longer link as direct, so its extra pairs count only where the
+/// reference does not entail them at all.
+fn subsumption_difference(expected: &Answer, actual: &Answer) -> Difference {
+    let satisfiable = |(sub, _): &&(String, String)| {
+        !expected.unsatisfiable.contains(sub) && !actual.unsatisfiable.contains(sub)
+    };
+    let missing = expected
+        .subsumptions
+        .difference(&actual.subsumptions)
+        .filter(satisfiable)
+        .collect();
+    let mut extra: Vec<&(String, String)> = actual
+        .subsumptions
+        .difference(&expected.subsumptions)
+        .filter(satisfiable)
+        .collect();
+    if !actual.complete {
+        let mut supers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (sub, sup) in &expected.subsumptions {
+            supers.entry(sub).or_default().push(sup);
+        }
+        extra.retain(|(sub, sup)| !reaches(&supers, sub, sup));
+    }
+    difference(missing, extra, |(sub, sup)| format!("{sub} < {sup}"))
+}
+
+fn reaches(supers: &BTreeMap<&str, Vec<&str>>, from: &str, to: &str) -> bool {
+    // Everything is below whatever is equivalent to owl:Thing.
+    let mut todo = vec![from, THING];
+    let mut seen = BTreeSet::new();
+    while let Some(class) = todo.pop() {
+        for &sup in supers.get(class).into_iter().flatten() {
+            if sup == to {
+                return true;
+            }
+            if seen.insert(sup) {
+                todo.push(sup);
+            }
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(complete: bool, subs: &[(&str, &str)], unsat: &[&str]) -> Answer {
+        let mut a = Answer::new(true, complete);
+        for (sub, sup) in subs {
+            a.subsumption(sub, sup);
+        }
+        for class in unsat {
+            a.unsatisfiable(class);
+        }
+        a
+    }
+
+    fn one(reference: Answer, other: Answer) -> Comparison {
+        let v = compare(
+            "o",
+            &[(Reasoner::Elk, other), (Reasoner::HermiT, reference)],
+        );
+        assert_eq!(v.len(), 1);
+        v.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn trivial_pairs_are_dropped() {
+        let a = answer(
+            true,
+            &[("A", "A"), ("A", THING), (NOTHING, "A"), (THING, "A")],
+            &[NOTHING],
+        );
+        assert_eq!(a.subsumptions, [(THING.into(), "A".into())].into());
+        assert!(a.unsatisfiable.is_empty());
+    }
+
+    #[test]
+    fn identical_answers_agree() {
+        let a = answer(true, &[("A", "B")], &["C"]);
+        let c = one(a.clone(), a);
+        assert!(!c.disagrees());
+        assert_eq!(c.reference, Reasoner::HermiT);
+        assert_eq!(c.reasoner, Reasoner::Elk);
+    }
+
+    #[test]
+    fn missing_and_extra_are_counted_separately() {
+        let c = one(
+            answer(true, &[("A", "B"), ("A", "C")], &["U"]),
+            answer(true, &[("A", "D")], &["V"]),
+        );
+        assert_eq!((c.subsumptions.missing, c.subsumptions.extra), (2, 1));
+        assert_eq!((c.unsatisfiable.missing, c.unsatisfiable.extra), (1, 1));
+        assert_eq!(c.subsumptions.sample, ["+A < D", "-A < B", "-A < C"]);
+        assert!(c.disagrees());
+    }
+
+    #[test]
+    fn incomplete_reasoner_may_miss_but_not_invent() {
+        let reference = answer(true, &[("A", "B"), ("B", "C")], &["U"]);
+        // Without B in the chain, C is reported as direct; U is not seen to
+        // be unsatisfiable, so it has a superclass.
+        let c = one(
+            reference.clone(),
+            answer(false, &[("A", "C"), ("U", "C")], &[]),
+        );
+        assert_eq!((c.subsumptions.missing, c.subsumptions.extra), (2, 0));
+        assert_eq!(c.unsatisfiable.missing, 1);
+        assert!(c.incomplete);
+        assert!(!c.disagrees());
+
+        let c = one(reference, answer(false, &[("C", "A")], &[]));
+        assert_eq!(c.subsumptions.extra, 1);
+        assert!(c.disagrees());
+    }
+
+    #[test]
+    fn consistency() {
+        let yes = |complete| Answer::new(true, complete);
+        let no = |complete| Answer::new(false, complete);
+        assert!(one(no(true), yes(true)).disagrees());
+        assert!(!one(no(true), yes(false)).disagrees());
+        assert!(one(yes(true), no(false)).disagrees());
+        assert!(!one(no(true), no(true)).disagrees());
+    }
+
+    #[test]
+    fn no_comparison_without_a_complete_reference() {
+        let v = compare("o", &[(Reasoner::Elk, Answer::new(true, false))]);
+        assert!(v.is_empty());
+        let v = compare(
+            "o",
+            &[(Reasoner::Elk, Answer::new(true, true)), (Reasoner::JFact, Answer::new(true, true))],
+        );
+        assert_eq!(v[0].reference, Reasoner::JFact);
+    }
+}

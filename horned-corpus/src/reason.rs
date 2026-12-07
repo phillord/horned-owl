@@ -1,26 +1,18 @@
-//! Reasoning over the corpus, via ROBOT's `reason` command.
+//! Reasoning over the corpus, and comparing what the reasoners say.
 //!
-//! Every reasoner here is an OWL API implementation reached by spawning a
-//! pinned ROBOT release (see [`crate::robot`]), so each ontology costs a
-//! JVM startup. That is a large fixed overhead, and it means the timings
-//! below are only fair *against each other* -- comparing them to an
-//! in-process Rust reasoner would be measuring the JVM as much as the
-//! reasoning.
-//!
-//! The Rust reasoners are deliberately absent. whelk-rs, rustdl and
-//! hermit-rs all pin `horned-owl ^1.4` while this workspace is on 3.0, so
-//! depending on any of them resolves a second copy of horned-owl rather
-//! than sharing ours, and their `SetOntology` is then a different type from
-//! ours. `[patch.crates-io]` does not bridge it: cargo reports `patch
-//! horned-owl v3.0.0 was not used in the crate graph` and silently builds
-//! against 1.4.0. When that gap closes they slot in beside these, with ELK
-//! as whelk-rs's counterpart and HermiT as rustdl's and hermit-rs's.
+//! Each reasoner is reached through a [`Backend`]. The only backends here are
+//! the OWL API reasoners in a pinned ROBOT release (see [`crate::robot`]), so
+//! each ontology costs a JVM startup per reasoner. That is a large fixed
+//! overhead, and it means the timings are only fair *against each other*.
 
+use crate::compare::{Answer, compare};
 use crate::model::{ReasonOutcome, ReasonResult, Reasoner, Record};
+use crate::robot::{Classifier, parse_classification};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 impl Reasoner {
-    /// The name ROBOT knows this reasoner by, for `--reasoner`.
+    /// The name ROBOT knows this reasoner by.
     pub fn robot_name(self) -> &'static str {
         match self {
             Reasoner::Elk => "ELK",
@@ -39,6 +31,47 @@ impl Reasoner {
     }
 
     pub const ALL: [Reasoner; 3] = [Reasoner::Elk, Reasoner::HermiT, Reasoner::JFact];
+
+    /// The reasoners an answer can be compared against, best first.
+    pub const REFERENCES: [Reasoner; 3] = [Reasoner::HermiT, Reasoner::JFact, Reasoner::Elk];
+}
+
+/// One ontology, as the corpus holds it.
+pub struct Input<'a> {
+    pub bytes: &'a [u8],
+    /// A file extension matching the source format.
+    pub ext: &'a str,
+}
+
+/// How one backend got on with one ontology.
+pub struct Run {
+    pub outcome: ReasonOutcome,
+    pub elapsed_ms: u64,
+    pub error: Option<String>,
+    pub answer: Option<Answer>,
+}
+
+/// A way of running one reasoner.
+pub trait Backend: Sync {
+    fn reasoner(&self) -> Reasoner;
+
+    /// Reason over `input`, giving up after `timeout`.
+    fn run(&self, input: &Input, timeout: Duration) -> anyhow::Result<Run>;
+}
+
+/// The backend for each of `reasoners`.
+pub fn backends(reasoners: &[Reasoner]) -> anyhow::Result<Vec<Box<dyn Backend>>> {
+    let classifier = Arc::new(Classifier::compile()?);
+    Ok(reasoners
+        .iter()
+        .map(|&reasoner| match reasoner {
+            Reasoner::Elk | Reasoner::HermiT | Reasoner::JFact => Box::new(Robot {
+                reasoner,
+                classifier: classifier.clone(),
+            })
+                as Box<dyn Backend>,
+        })
+        .collect())
 }
 
 /// A unique scratch directory for one reasoning call.
@@ -55,10 +88,9 @@ fn temp_dir() -> anyhow::Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-/// ROBOT says an ontology is inconsistent or has unsatisfiable classes by
-/// failing, so a non-zero exit alone doesn't distinguish "this ontology is
-/// unsatisfiable" -- a real result -- from "ROBOT fell over". Classify on
-/// the message.
+/// A reasoner may fail on an inconsistent or incoherent ontology rather than
+/// answer, so a non-zero exit alone doesn't distinguish that -- a real result
+/// -- from the reasoner falling over. Classify on the message.
 fn classify(stderr: &str) -> ReasonOutcome {
     let s = stderr.to_ascii_lowercase();
     if s.contains("inconsistent") || s.contains("unsatisfiable") {
@@ -68,7 +100,7 @@ fn classify(stderr: &str) -> ReasonOutcome {
     }
 }
 
-/// First non-empty line of ROBOT's diagnostics, truncated -- enough to
+/// First non-empty line of the diagnostics, truncated -- enough to
 /// group failures by cause without carrying a JVM stack trace per ontology
 /// into the results file.
 fn first_error_line(stderr: &str) -> Option<String> {
@@ -79,74 +111,76 @@ fn first_error_line(stderr: &str) -> Option<String> {
         .map(|l| l.chars().take(300).collect())
 }
 
-/// Run one reasoner over one ontology's bytes.
-///
-/// `ext` should match the source format so the OWL API can parse it. The
-/// whole call is bounded by `timeout`: the DL reasoners will not finish on
-/// the larger corpus ontologies, and without a bound a single one of them
-/// stalls the sweep indefinitely.
-pub fn reason_one(
-    ontology: &str,
-    bytes: &[u8],
-    ext: &str,
+/// A reasoner from ROBOT's jar, in a JVM of its own.
+struct Robot {
     reasoner: Reasoner,
-    timeout: Duration,
-) -> anyhow::Result<ReasonResult> {
-    let dir = temp_dir()?;
-    let input = dir.join(format!("input.{ext}"));
-    let output = dir.join("reasoned.owl");
-    std::fs::write(&input, bytes)?;
+    classifier: Arc<Classifier>,
+}
 
-    // ROBOT reports its errors on *stdout*, not stderr (confirmed: an
-    // unresolvable-import failure prints UnloadableImportException to
-    // stdout and leaves stderr empty), so both have to be captured or the
-    // failures arrive with no diagnostic at all.
-    //
-    // To files rather than pipes: this waits on the child in a poll loop,
-    // and reading piped output only after that loop would deadlock any
-    // ontology whose diagnostics outgrow the pipe buffer -- the child
-    // blocks writing, we block waiting, neither budges.
-    let log = dir.join("robot.log");
-    let t0 = Instant::now();
-    let mut child = crate::robot::robot_command()
-        .arg("reason")
-        .arg("-i")
-        .arg(&input)
-        .arg("-r")
-        .arg(reasoner.robot_name())
-        .arg("-o")
-        .arg(&output)
-        .stdout(std::fs::File::create(&log)?)
-        .stderr(std::process::Stdio::null())
-        .spawn()?;
+impl Backend for Robot {
+    fn reasoner(&self) -> Reasoner {
+        self.reasoner
+    }
 
-    let timed_out = wait_or_kill(&mut child, timeout)?;
-    let elapsed_ms = t0.elapsed().as_millis() as u64;
-    let status = child.wait()?;
-    let log_text = std::fs::read_to_string(&log).unwrap_or_default();
+    /// The whole call is bounded by `timeout`: the DL reasoners will not
+    /// finish on the larger corpus ontologies, and without a bound a single
+    /// one of them stalls the sweep indefinitely.
+    fn run(&self, input: &Input, timeout: Duration) -> anyhow::Result<Run> {
+        let dir = temp_dir()?;
+        let source = dir.join(format!("input.{}", input.ext));
+        let output = dir.join("classification.tsv");
+        std::fs::write(&source, input.bytes)?;
 
-    // ROBOT can exit 0 having done nothing useful -- the import failure
-    // above exits 0 with an exception on stdout and no output file. Treat a
-    // missing output as failure regardless of exit status.
-    let produced_output = output.exists();
+        // To a file rather than a pipe: this waits on the child in a poll
+        // loop, and a child blocked on a full pipe would never finish.
+        let log = dir.join("java.log");
+        let log_file = std::fs::File::create(&log)?;
+        let t0 = Instant::now();
+        let mut child = self
+            .classifier
+            .command()?
+            .arg(self.reasoner.robot_name())
+            .arg(&source)
+            .arg(&output)
+            .stdout(log_file.try_clone()?)
+            .stderr(log_file)
+            .spawn()?;
 
-    let (outcome, error, inferred_axioms) = if timed_out {
-        (ReasonOutcome::Timeout, None, None)
-    } else if status.success() && produced_output {
-        (ReasonOutcome::Ok, None, count_axioms(&output))
-    } else {
-        (classify(&log_text), first_error_line(&log_text), None)
-    };
+        let timed_out = wait_or_kill(&mut child, timeout)?;
+        let elapsed_ms = t0.elapsed().as_millis() as u64;
+        let status = child.wait()?;
 
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok(ReasonResult {
-        ontology: ontology.into(),
-        reasoner,
-        outcome,
-        elapsed_ms,
-        inferred_axioms,
-        error,
-    })
+        let read = |p: &std::path::Path| {
+            String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned()
+        };
+        let (outcome, error, answer) = if timed_out {
+            (ReasonOutcome::Timeout, None, None)
+        } else {
+            match parse_classification(&read(&output)) {
+                Some(Ok(a)) if status.success() => {
+                    let outcome = if a.consistent && a.unsatisfiable.is_empty() {
+                        ReasonOutcome::Ok
+                    } else {
+                        ReasonOutcome::Inconsistent
+                    };
+                    (outcome, None, Some(a))
+                }
+                Some(Err(e)) => (classify(&e), Some(e), None),
+                _ => {
+                    let log = read(&log);
+                    (classify(&log), first_error_line(&log), None)
+                }
+            }
+        };
+
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(Run {
+            outcome,
+            elapsed_ms,
+            error,
+            answer,
+        })
+    }
 }
 
 /// Wait for `child`, killing it if it outruns `timeout`. Returns whether it
@@ -171,27 +205,16 @@ fn wait_or_kill(child: &mut std::process::Child, timeout: Duration) -> anyhow::R
     }
 }
 
-/// Axioms in ROBOT's reasoned output, read back with horned-owl.
+/// Read one ontology, run every backend over it and compare their answers.
 ///
-/// Best-effort: a reasoned ontology this crate cannot itself read is worth
-/// no axiom count but is not a reasoning failure, so this returns `None`
-/// rather than turning it into one.
-fn count_axioms(path: &std::path::Path) -> Option<usize> {
-    let bytes = std::fs::read(path).ok()?;
-    let o = crate::ontology::read_source(crate::model::Format::RdfXml, &bytes).ok()?;
-    Some(o.model.iter().count())
-}
-
-/// Read one ontology and run every reasoner in `reasoners` over it.
-///
-/// Returns the usual `Record::Source` followed by one `Record::Reason` per
-/// reasoner. The source read is horned-owl's, purely to report what this
-/// crate makes of the file and to skip ontologies it cannot read at all;
-/// ROBOT re-parses the original bytes itself.
+/// Returns the usual `Record::Source`, one `Record::Reason` per backend, then
+/// the `Record::Comparison`s. The source read is horned-owl's, purely to
+/// report what this crate makes of the file and to skip ontologies it cannot
+/// read at all; the backends are given the original bytes.
 pub fn reason_bytes(
     ontology: &str,
     bytes: &[u8],
-    reasoners: &[Reasoner],
+    backends: &[Box<dyn Backend>],
     timeout: Duration,
 ) -> Vec<Record> {
     let mut recs = Vec::new();
@@ -200,16 +223,36 @@ pub fn reason_bytes(
         return recs;
     };
 
-    let ext = crate::roundtrip::robot_ext(sfmt);
-    for &r in reasoners {
-        match reason_one(ontology, bytes, ext, r, timeout) {
-            Ok(res) => recs.push(Record::Reason(res)),
+    let input = Input {
+        bytes,
+        ext: crate::roundtrip::robot_ext(sfmt),
+    };
+    let mut answers = Vec::new();
+    for backend in backends {
+        let reasoner = backend.reasoner();
+        match backend.run(&input, timeout) {
+            Ok(run) => {
+                recs.push(Record::Reason(ReasonResult {
+                    ontology: ontology.into(),
+                    reasoner,
+                    outcome: run.outcome,
+                    elapsed_ms: run.elapsed_ms,
+                    inferred_axioms: None,
+                    error: run.error,
+                }));
+                answers.extend(run.answer.map(|a| (reasoner, a)));
+            }
             Err(e) => eprintln!(
                 "warning: {} failed to run for {ontology}: {e}",
-                r.robot_name()
+                reasoner.robot_name()
             ),
         }
     }
+    recs.extend(
+        compare(ontology, &answers)
+            .into_iter()
+            .map(Record::Comparison),
+    );
     recs
 }
 

@@ -10,6 +10,7 @@
 //! directly plus `ureq` transitively via horned-owl's `remote` feature;
 //! reusing `reqwest` avoids adding a third.
 
+use crate::compare::Answer;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -78,4 +79,98 @@ pub fn robot_command() -> std::process::Command {
     let mut cmd = std::process::Command::new("java");
     cmd.arg("-Xmx4g").arg("-jar").arg(robot_ensure());
     cmd
+}
+
+const CLASSIFY_JAVA: &str = include_str!("../java/Classify.java");
+
+/// `java/Classify.java`, compiled against the ROBOT jar into a temporary
+/// directory which is removed on drop.
+pub struct Classifier {
+    dir: PathBuf,
+}
+
+impl Classifier {
+    pub fn compile() -> anyhow::Result<Self> {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let classifier = Classifier {
+            dir: std::env::temp_dir()
+                .join(format!("horned-corpus-classify-{}-{n}", std::process::id())),
+        };
+        std::fs::create_dir_all(&classifier.dir)?;
+        let source = classifier.dir.join("Classify.java");
+        std::fs::write(&source, CLASSIFY_JAVA)?;
+        let output = std::process::Command::new("javac")
+            .arg("-cp")
+            .arg(robot_ensure())
+            .arg("-d")
+            .arg(&classifier.dir)
+            .arg(&source)
+            .output()
+            .map_err(|e| anyhow::anyhow!("cannot run javac (a JDK is needed): {e}"))?;
+        anyhow::ensure!(
+            output.status.success(),
+            "javac failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(classifier)
+    }
+
+    /// A command ready for the reasoner name, input and output arguments.
+    pub fn command(&self) -> anyhow::Result<std::process::Command> {
+        let classpath = std::env::join_paths([robot_ensure(), self.dir.clone()])?;
+        let mut cmd = std::process::Command::new("java");
+        cmd.arg("-Xmx4g").arg("-cp").arg(classpath).arg("Classify");
+        Ok(cmd)
+    }
+}
+
+impl Drop for Classifier {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// The answer in `Classify`'s output, or its error message. `None` if the
+/// output is neither.
+pub fn parse_classification(text: &str) -> Option<Result<Answer, String>> {
+    let mut complete = false;
+    let mut answer: Option<Answer> = None;
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        match (fields.next()?, fields.next()?) {
+            ("error", message) => return Some(Err(message.chars().take(300).collect())),
+            ("complete", v) => complete = v == "true",
+            ("consistent", v) => answer = Some(Answer::new(v == "true", complete)),
+            ("unsat", class) => answer.as_mut()?.unsatisfiable(class),
+            ("sub", sub) => answer.as_mut()?.subsumption(sub, fields.next()?),
+            _ => return None,
+        }
+    }
+    answer.map(Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classification_output_is_parsed() {
+        let a = parse_classification("complete\ttrue\nconsistent\ttrue\nunsat\tU\nsub\tA\tB\n")
+            .unwrap()
+            .unwrap();
+        assert!(a.complete && a.consistent);
+        assert_eq!(a.unsatisfiable, ["U".to_string()].into());
+        assert_eq!(a.subsumptions, [("A".to_string(), "B".to_string())].into());
+    }
+
+    #[test]
+    fn classification_errors_and_truncated_output() {
+        assert_eq!(
+            parse_classification("complete\ttrue\nerror\tboom\n"),
+            Some(Err("boom".into()))
+        );
+        assert_eq!(parse_classification(""), None);
+        assert_eq!(parse_classification("complete\ttrue\n"), None);
+    }
 }

@@ -18,7 +18,7 @@ fetch     BioPortal API ──► gzipped corpus + manifest.json    (optional; n
 roundtrip each file ─► detect format ─► read ─► for each target format: write ─► read back
                        ─► canonicalize blank nodes ─► diff models ─► categorize ─► JSONL
 profile   each file ─► detect format ─► read ─► check against OWL 2 EL/QL/RL/DL ─► JSONL
-reason    each file ─► robot reason (ELK / HermiT / JFact) ─► outcome + timing ─► JSONL
+reason    each file ─► ELK / HermiT / JFact (from ROBOT) ─► outcome + timing + comparison ─► JSONL
 report    results.jsonl ─► cases.csv + summary.json + report.md
 ```
 
@@ -93,21 +93,19 @@ Or reason over it:
 
 ```sh
 horned-corpus reason --corpus /path/to/ontologies --out reasoned.jsonl \
-    --reasoners elk,hermit --timeout 300 --max-bytes 20000000
+    --reasoners elk,hermit --timeout 300 --max-bytes 20000000 --jobs 2 --progress
+horned-corpus report --in reasoned.jsonl --out-dir reason-report/
 ```
 
 Each ontology costs a JVM startup *per reasoner*, so this is far slower than the other sweeps —
 `--timeout` bounds each one (the DL reasoners will not finish on the larger ontologies, and
 without it a single one stalls the sweep), and `--jobs` multiplies memory since each worker runs
-its own JVM. Results record outcome, wall-clock time and the axiom count of the reasoned output,
-so the reasoners can be compared against each other on the same ontology.
+its own JVM with a 4G heap. A JDK is needed: the reasoners are called through
+`java/Classify.java`, compiled against ROBOT's jar, which also answers for incoherent ontologies.
 
-Only ROBOT's reasoners — ELK, HermiT, JFact — are available today. The Rust ones can't be wired
-in yet: whelk-rs, rustdl and hermit-rs all pin `horned-owl ^1.4` while this workspace is on 6.0,
-so depending on one resolves a *second* copy of horned-owl rather than sharing ours, and
-`[patch.crates-io]` doesn't bridge it (cargo reports the patch "was not used in the crate graph"
-and silently builds against 1.4.0). When that closes, ELK is whelk-rs's counterpart and HermiT is
-rustdl's and hermit-rs's.
+The reasoners are compared on consistency, the unsatisfiable classes and the direct subsumptions
+(equivalent classes subsume each other). The reference is HermiT, else JFact, else ELK where the
+ontology is in OWL 2 EL. Outside EL, ELK is incomplete, so only what it adds counts against it.
 
 `horned-profile`'s checker is pure Rust and cheap. Add `--robot-ground-truth` to cross-validate
 each verdict against ROBOT's `validate-profile` (the OWL API's real checker, so a genuine
@@ -148,14 +146,15 @@ template is included; the binary does **not** load `.env` automatically, so sour
 
 - `cases.csv` — one row per (ontology × target format): outcome, exact-match flag, lost/gained
   counts, per-category counts, timings.
+- `comparisons.csv` — reasoning runs only: one row per (ontology × compared reasoner), with the
+  missing and extra counts.
 - `summary.json` — per-format-pair exact/ok rates, outcome tallies, per-format
   read-incompleteness rates, category totals, top ontologies by `unknown` count, and per-reasoner
   outcome counts and median time.
 - `report.md` — a human summary. For a round-trip run: headline rates, the horned-owl version
   tested, and a ranked list of the `unknown` / `annotation_loss` cases to investigate. For a
-  reasoning run: per-reasoner outcomes and timings, the ontologies where two reasoners inferred
-  *different numbers of axioms* (they should agree, so each one is worth a look), and failures
-  grouped by cause. For a profile run: conformance rates per profile, plus agreement with ROBOT
+  reasoning run: per-reasoner outcomes and timings, the comparison with the reference and the
+  disagreements, and failures grouped by cause. For a profile run: conformance rates per profile, plus agreement with ROBOT
   when `--robot-ground-truth` was used.
 
 ## Imports
