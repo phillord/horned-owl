@@ -98,6 +98,9 @@ enum Cmd {
         /// (e.g. after a fix attempt) or to get a full, unfiltered sweep.
         #[arg(long = "run-all")]
         run_all: bool,
+        /// Print a line to stderr as each file is started.
+        #[arg(long)]
+        progress: bool,
     },
     /// Re-run every case listed in `known_failures.json` and check that it
     /// still fails. Exits non-zero if any entry now passes (so is stale and
@@ -256,6 +259,23 @@ fn skipped_record(name: String, len: u64, cap: u64) -> Record {
     })
 }
 
+/// "roundtrip [ 300/1189   8m12s] NCIT": the `n`th of `total` files is starting.
+fn progress_line(
+    label: &str,
+    n: usize,
+    total: usize,
+    elapsed: std::time::Duration,
+    name: &str,
+) -> String {
+    let secs = elapsed.as_secs();
+    let width = total.to_string().len();
+    format!(
+        "{label} [{n:>width$}/{total} {:>3}m{:02}s] {name}",
+        secs / 60,
+        secs % 60
+    )
+}
+
 /// Sweep every file in `dir`, applying `per_file` to each one's raw bytes
 /// and streaming the resulting records to `out` as JSONL.
 ///
@@ -269,6 +289,7 @@ fn sweep(
     jobs: Option<usize>,
     max_bytes: Option<u64>,
     horned_owl_rev: Option<&str>,
+    progress: Option<&str>,
     per_file: impl Fn(&str, &[u8]) -> Vec<Record> + Sync,
 ) -> anyhow::Result<()> {
     // catch_unwind inside the per-file work recovers from panics, but the
@@ -299,12 +320,21 @@ fn sweep(
     }
     {
         use rayon::prelude::*;
+        let started = std::sync::atomic::AtomicUsize::new(0);
+        let clock = std::time::Instant::now();
         paths.par_iter().try_for_each(|p| -> anyhow::Result<()> {
             let name = p
                 .file_stem()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
+            if let Some(label) = progress {
+                let n = started.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                eprintln!(
+                    "{}",
+                    progress_line(label, n, paths.len(), clock.elapsed(), &name)
+                );
+            }
             // Pre-read size gate: skip oversized files WITHOUT reading them
             // into memory (a multi-hundred-MB ontology would spike RAM even
             // if only to discard it). read_bytes still guards against a small
@@ -405,6 +435,7 @@ fn main() -> anyhow::Result<()> {
             max_bytes,
             horned_owl_rev,
             run_all,
+            progress,
         } => {
             let fmts = parse_formats(&formats);
             let known = horned_corpus::known_failures::known_failures();
@@ -414,6 +445,7 @@ fn main() -> anyhow::Result<()> {
                 jobs,
                 max_bytes,
                 horned_owl_rev.as_deref(),
+                progress.then_some("roundtrip"),
                 |name, bytes| roundtrip::run_bytes(name, bytes, &fmts, &known, run_all),
             )?;
         }
@@ -439,6 +471,7 @@ fn main() -> anyhow::Result<()> {
                 jobs,
                 max_bytes,
                 horned_owl_rev.as_deref(),
+                None,
                 |name, bytes| horned_corpus::reason::reason_bytes(name, bytes, &rs, budget),
             )?;
         }
@@ -456,6 +489,7 @@ fn main() -> anyhow::Result<()> {
                 jobs,
                 max_bytes,
                 horned_owl_rev.as_deref(),
+                None,
                 |name, bytes| roundtrip::profile_bytes(name, bytes, robot_ground_truth),
             )?;
         }
@@ -483,6 +517,18 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_line_names_the_file_and_its_position() {
+        let line = progress_line(
+            "roundtrip",
+            7,
+            1189,
+            std::time::Duration::from_secs(492),
+            "NCIT",
+        );
+        assert_eq!("roundtrip [   7/1189   8m12s] NCIT", line);
+    }
     use std::process::Command;
 
     fn temp_dir() -> tempfile::TempDir {
