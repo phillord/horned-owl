@@ -461,7 +461,7 @@ pub mod validation {
 pub mod summary {
 
     use horned_owl::{
-        model::{AnnotatedComponent, ComponentKind, HigherKinded},
+        model::{AnnotatedComponent, Annotation, Component, ComponentKind, ForIRI, HigherKinded},
         ontology::{component_mapped::RcComponentMappedOntology, indexed::IterableOntologyIndex},
     };
     use indexmap::map::IndexMap;
@@ -473,6 +473,23 @@ pub mod summary {
         pub annotation_axiom: usize,
         pub meta_comp: usize,
         pub axiom_type: IndexMap<ComponentKind, usize>,
+        pub annotations: AnnotationStatistics,
+    }
+
+    /// Statistics on the annotations carried by components.
+    #[derive(Debug, Default)]
+    pub struct AnnotationStatistics {
+        /// Components with at least one annotation.
+        pub annotated: usize,
+        /// Annotations on components.
+        pub total: usize,
+        /// Annotations on other annotations, at any depth.
+        pub nested: usize,
+        /// Annotated components with 1, 2, 3-5 and 6 or more annotations.
+        pub per_component: [usize; 4],
+        /// Annotated components and their annotations, for each kind that
+        /// has any.
+        pub by_kind: IndexMap<ComponentKind, (usize, usize)>,
     }
 
     impl SummaryStatistics {
@@ -511,6 +528,7 @@ pub mod summary {
                     c.is_meta()
                 })
                 .count(),
+            annotations: annotation_statistics(&ont),
             axiom_type: axiom_types(ont),
         }
     }
@@ -523,6 +541,44 @@ pub mod summary {
         }
 
         im
+    }
+
+    fn annotation_statistics(ont: &RcComponentMappedOntology) -> AnnotationStatistics {
+        let mut stats = AnnotationStatistics::default();
+        for kind in ComponentKind::all_kinds() {
+            for ac in ont.i().component_for_kind(kind) {
+                // Ontology annotations and annotation assertions hold an
+                // annotation which can itself be annotated.
+                let inner = match &ac.component {
+                    Component::OntologyAnnotation(oa) => nested(&oa.0),
+                    Component::AnnotationAssertion(aa) => nested(&aa.ann),
+                    _ => 0,
+                };
+                stats.nested += inner + ac.ann.iter().map(nested).sum::<usize>();
+
+                let len = ac.ann.len();
+                let bucket = match len {
+                    0 => continue,
+                    1 => 0,
+                    2 => 1,
+                    3..=5 => 2,
+                    _ => 3,
+                };
+                stats.annotated += 1;
+                stats.total += len;
+                stats.per_component[bucket] += 1;
+
+                let (components, annotations) = stats.by_kind.entry(kind).or_default();
+                *components += 1;
+                *annotations += len;
+            }
+        }
+
+        stats
+    }
+
+    fn nested<A: ForIRI>(ann: &Annotation<A>) -> usize {
+        ann.ann.iter().map(|a| 1 + nested(a)).sum()
     }
 }
 
@@ -647,6 +703,13 @@ pub mod config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horned_owl::{
+        model::{
+            AnnotatedComponent, Annotation, AnnotationSet, ComponentKind, DeclareClass,
+            MutableOntology, OntologyAnnotation, SubClassOf,
+        },
+        ontology::set::SetOntology,
+    };
 
     fn write_owl(dir: &mktemp::Temp, content: &str) -> PathBuf {
         let path = dir.join("test.owl");
@@ -732,6 +795,51 @@ mod tests {
         // nothing to pin here; dispatch to the right reader happens at the
         // `path_type`/`ResourceType` level instead.
         assert_eq!(config.format, None);
+    }
+
+    #[test]
+    fn summarize_counts_annotations() {
+        let b = Build::new_rc();
+        let ann = |value: &str, ann: AnnotationSet<RcStr>| Annotation {
+            ap: b.annotation_property("http://www.example.com/p"),
+            av: b.iri(value).into(),
+            ann,
+        };
+        let anns = |n: usize| -> AnnotationSet<RcStr> {
+            (0..n)
+                .map(|i| ann(&format!("http://www.example.com/{i}"), Default::default()))
+                .collect()
+        };
+        let declare = |i: &str| DeclareClass(b.class(i));
+
+        let mut ont = SetOntology::new_rc();
+        for (i, n) in [0, 1, 2, 3, 5, 6].into_iter().enumerate() {
+            let class = format!("http://www.example.com/C{i}");
+            ont.insert(AnnotatedComponent::new(declare(&class), anns(n)));
+        }
+        // Two levels of nesting, on a component and on an ontology annotation.
+        let deep = ann(
+            "http://www.example.com/a",
+            [ann("http://www.example.com/b", anns(1))].into(),
+        );
+        ont.insert(AnnotatedComponent::new(
+            SubClassOf {
+                sub: b.class("http://www.example.com/C0").into(),
+                sup: b.class("http://www.example.com/C1").into(),
+            },
+            [deep.clone()].into(),
+        ));
+        ont.insert(OntologyAnnotation(deep));
+
+        let stats = summary::summarize(ont).annotations;
+        assert_eq!(stats.annotated, 6);
+        assert_eq!(stats.total, 18);
+        assert_eq!(stats.nested, 4);
+        assert_eq!(stats.per_component, [2, 1, 2, 1]);
+        assert_eq!(
+            stats.by_kind.into_iter().collect::<Vec<_>>(),
+            vec![(ComponentKind::DeclareClass, (5, 17)), (ComponentKind::SubClassOf, (1, 1)),]
+        );
     }
 
     #[test]

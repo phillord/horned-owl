@@ -57,6 +57,25 @@ pub(crate) fn matcher(matches: &ArgMatches) -> Result<(), HornedError> {
         println!("\t{0:<40} | {1:<5}", name(axk), size);
     }
 
+    let ann = &summary.annotations;
+    println!("\nAnnotations");
+    println!("\tAnnotated Components: {}", ann.annotated);
+    println!("\tTotal Annotations: {}", ann.total);
+    println!("\tNested Annotations: {}", ann.nested);
+
+    if ann.annotated > 0 {
+        println!("\nAnnotations per Annotated Component");
+        for (label, size) in ["1", "2", "3-5", "6+"].iter().zip(ann.per_component) {
+            let percent = 100.0 * size as f64 / ann.annotated as f64;
+            println!("\t{label:<40} | {size:<5} | {percent:.1}%");
+        }
+
+        println!("\nAnnotated by Kind (components | annotations)");
+        for (axk, (components, annotations)) in &ann.by_kind {
+            println!("\t{0:<40} | {components:<5} | {annotations:<5}", name(axk));
+        }
+    }
+
     if let Some(p) = p {
         println!("\nPrefixes");
         for i in p.mappings() {
