@@ -22,4 +22,7 @@
 
 (cc/load-file "save.clj")
 
-(save-all)
+;; tawny builds the o: prefix from the ontology IRI, giving <#> here.
+(cc/with-redefs [tawny.owl/ontology-iri-with-terminator
+                 (cc/fn [_] "http://www.example.com/iri#")]
+  (save-all))

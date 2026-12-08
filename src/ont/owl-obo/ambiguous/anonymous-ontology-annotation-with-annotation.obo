@@ -1,0 +1,4 @@
+format-version: 1.2
+ontology: 
+property_value: http://www.example.com/iri/propformat-version "1.2" xsd:string {http://www.example.com/iri/note="Annotation on the annotation"}
+
