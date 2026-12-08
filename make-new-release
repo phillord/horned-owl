@@ -6,12 +6,10 @@
 #
 # Releases horned-owl, horned-bin, horned-macro and horned-profile, which
 # share a version.  horned-pest, horned-oml, horned-pretty-rdf and
-# horned-catalog have their own versions.  horned-pest and horned-oml
-# depend on horned-owl, so a major horned-owl release names them too, and
-# smart-release publishes them in dependency order.  horned-pretty-rdf and
-# horned-catalog are released as and when they change:
-#
-#   cargo smart-release --update-crates-index --no-changelog horned-pretty-rdf
+# horned-catalog have their own versions, and are named too, so that their
+# changes go out in the same run, in dependency order.  Releasing one of the
+# last two on its own would also bump and publish the crates that depend on
+# it.  Check in the dry run that a crate with no changes is left out.
 #
 # Run from a worktree:
 #
@@ -21,11 +19,14 @@
 # First, by hand:
 #   1. write the releases.md entry and bump README.md's install snippet
 #   2. set the new version in Cargo.toml, horned-bin/Cargo.toml,
-#      horned-macro/Cargo.toml and horned-profile/Cargo.toml, and update the
-#      matching requirements in [workspace.dependencies].  Keep horned-oml's
-#      horned-owl requirement a range; if the new version is outside it, raise
-#      the upper bound and publish horned-oml before horned-bin, or
-#      horned-bin's oml feature cannot use a single horned-owl
+#      horned-macro/Cargo.toml and horned-profile/Cargo.toml, and in every
+#      requirement on them ([workspace.dependencies], the horned-owl
+#      requirements of the other crates, horned-macro/README.md).  Give
+#      horned-pest, horned-oml, horned-pretty-rdf and horned-catalog new
+#      versions if they need them; a crate whose public types come from a
+#      dependency that has had a major release needs one too.  Keep
+#      horned-oml's horned-owl requirement a range, and raise its upper bound
+#      if the new version is outside it
 #   3. commit, then fast-forward main from devel
 #
 # Setting the versions by hand is what keeps the four in step, and is not
@@ -61,7 +62,8 @@ cargo smart-release \
 # devel from main and push, then create the GitHub release from the new tag
 # so Zenodo archives it.
 #
-# Note: horned-owl's horned-macro dev-dependency must stay versionless.
-# horned-macro depends on horned-owl, and cargo only strips a dev-dependency
-# from the published manifest when it has no version -- with one, that cycle
-# makes horned-owl unpublishable.
+# Note: dev-dependencies on horned-macro must stay versionless.  Cargo only
+# strips a dev-dependency from the published manifest when it has no version.
+# horned-macro depends on horned-owl, so a version there makes horned-owl
+# unpublishable; and horned-profile is published before horned-macro.  The
+# dry run does not fail on this: read the order of its "cargo publish" lines.
