@@ -107,6 +107,7 @@ pub use annotation_set::{
     AnnotationSet, IntoIter as AnnotationSetIntoIter, Iter as AnnotationSetIter,
 };
 
+use crate::io::ofn::reader::bcp47::language_tag_len;
 use crate::vocab::Facet;
 
 /// An
@@ -1708,8 +1709,9 @@ impl<A: ForIRI> Literal<A> {
     /// as the OWL API does: `xsd:string` is a simple literal, and
     /// `"text@lang"^^rdf:PlainLiteral` is the language literal
     /// `"text"@lang` (`"text@"` is the simple literal `"text"`).
-    /// A `rdf:PlainLiteral` form without `@` is ill-typed and is kept
-    /// as a datatype literal.
+    /// A `rdf:PlainLiteral` form without `@`, or whose text after the
+    /// last `@` is neither empty nor a language tag, is ill-typed and
+    /// is kept as a datatype literal.
     pub fn from_datatype(literal: String, datatype_iri: IRI<A>) -> Self {
         match datatype_iri.as_ref() {
             "http://www.w3.org/2001/XMLSchema#string" => Literal::Simple { literal },
@@ -1718,11 +1720,13 @@ impl<A: ForIRI> Literal<A> {
                     Some((text, "")) => Literal::Simple {
                         literal: text.to_string(),
                     },
-                    Some((text, lang)) => Literal::Language {
-                        literal: text.to_string(),
-                        lang: lang.to_string(),
-                    },
-                    None => Literal::Datatype {
+                    Some((text, lang)) if language_tag_len(lang) == Some(lang.len()) => {
+                        Literal::Language {
+                            literal: text.to_string(),
+                            lang: lang.to_string(),
+                        }
+                    }
+                    _ => Literal::Datatype {
                         literal,
                         datatype_iri,
                     },
@@ -2568,5 +2572,20 @@ mod test {
                 datatype_iri: b.iri(pl)
             }
         );
+    }
+
+    #[test]
+    fn plain_literal_without_language_tag_is_kept() {
+        let b = Build::<RcStr>::new();
+        let pl = "http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral";
+        for s in ["mail a@b.com. Thanks", "a@b", "a@en_US", "a@en "] {
+            assert_eq!(
+                Literal::from_datatype(s.to_string(), b.iri(pl)),
+                Literal::Datatype {
+                    literal: s.to_string(),
+                    datatype_iri: b.iri(pl)
+                }
+            );
+        }
     }
 }

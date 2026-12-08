@@ -3555,4 +3555,19 @@ pub mod test {
         literals.sort();
         assert_eq!(literals, crate::model::plain_literal_fixture());
     }
+
+    #[test]
+    fn plain_literal_with_an_at_sign_is_kept() {
+        let doc = r##"<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://e.com/o">
+            <AnnotationAssertion><AnnotationProperty IRI="http://e.com/p"/><IRI>http://e.com/a</IRI>
+              <Literal datatypeIRI="http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral">mail a@b.com. Thanks</Literal></AnnotationAssertion>
+        </Ontology>"##;
+        let (ont, _) = read_ok(&mut doc.as_bytes());
+        match &ont.i().annotation_assertion().next().unwrap().ann.av {
+            AnnotationValue::Literal(Literal::Datatype { literal, .. }) => {
+                assert_eq!(literal, "mail a@b.com. Thanks")
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
 }
