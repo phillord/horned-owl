@@ -12,4 +12,6 @@ license = "LGPL-3.0"
 horned-owl = { path = "../", version = "7.0.0" }
 
 [dev-dependencies]
-horned-macro = { path = "../horned-macro", version = "7.0.0" }
+# No version, so that it is left out of the published crate, which may be
+# published before horned-macro.
+horned-macro = { path = "../horned-macro" }
