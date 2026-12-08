@@ -547,6 +547,10 @@ impl Default for OBOStreamWriterConfiguration {
 /// more than one chunk gets more than one stanza, and the document is longer
 /// than the output of [`write`].
 ///
+/// A property declaration that comes after other components is also
+/// accepted, if none of the property's own clauses has been written by then.
+/// Otherwise it is an error.
+///
 /// Give each entity's components together. A chunk then does not end within
 /// them unless that would take it past twice `DEFAULT_CHUNK`. Stanzas split
 /// otherwise are read separately: one with no `namespace:` gets the default
