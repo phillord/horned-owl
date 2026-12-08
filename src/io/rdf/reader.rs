@@ -2191,7 +2191,8 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     /// Distinguish the type of a property pair. If one property has a
     /// known type, both are assumed to be the same; if there are
     /// contradictory types return an error or, in lax mode, favour
-    /// the first.
+    /// the first. If neither is declared, lax mode gives them the kind
+    /// that the evidence shows for both of them.
     #[allow(clippy::type_complexity)]
     fn distinguish_property_iri_pair_kind(
         &mut self,
@@ -2200,10 +2201,22 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         ic: &[&DeclarationMappedIndex<A, AA>],
     ) -> Result<Option<(PropertyExpression<A>, PropertyExpression<A>)>, HornedError> {
         use crate::model::NamedOWLEntityKind as NEK;
-        match (
+        let mut kinds = (
             self.distinguish_property_declaration_kind(a, ic),
             self.distinguish_property_declaration_kind(b, ic),
-        ) {
+        );
+        if kinds == (None, None) {
+            // Both sets are empty when strict.
+            let object = |p| self.object_evidence.contains(p);
+            let data = |p| self.data_evidence.contains(p);
+            let kind = match (object(a) && object(b), data(a) && data(b)) {
+                (true, false) if !data(a) && !data(b) => Some(NEK::ObjectProperty),
+                (false, true) if !object(a) && !object(b) => Some(NEK::DataProperty),
+                _ => None,
+            };
+            kinds = (kind, kind);
+        }
+        match kinds {
             (Some(NEK::ObjectProperty), Some(NEK::ObjectProperty))
             | (Some(NEK::ObjectProperty), None)
             | (None, Some(NEK::ObjectProperty)) => Ok(Some((
@@ -5525,6 +5538,58 @@ o:C rdf:type owl:Class .
             components
                 .iter()
                 .any(|c| c.kind() == ComponentKind::FunctionalObjectProperty),
+            "{components:?}"
+        );
+    }
+
+    #[rstest]
+    fn lax_reads_undeclared_property_pair_by_evidence(
+        #[values(
+            (":p owl:inverseOf :r . :q owl:inverseOf :s .", false),
+            (":p rdfs:range :C . :q rdfs:range :C .", false),
+            (":p rdfs:range xsd:integer . :q rdfs:range xsd:string .", true),
+            (":p rdfs:range :T . :q rdfs:range rdfs:Literal .", true)
+        )]
+        evidence: (&str, bool),
+        #[values("owl:equivalentProperty", "owl:propertyDisjointWith")] predicate: &str,
+    ) {
+        let (evidence, data) = evidence;
+        let (components, _) = read_undeclared(&format!(":p {predicate} :q . {evidence}"), true);
+        let expected = match (predicate, data) {
+            ("owl:equivalentProperty", false) => ComponentKind::EquivalentObjectProperties,
+            ("owl:equivalentProperty", true) => ComponentKind::EquivalentDataProperties,
+            (_, false) => ComponentKind::DisjointObjectProperties,
+            (_, true) => ComponentKind::DisjointDataProperties,
+        };
+        assert!(
+            components.iter().any(|c| c.kind() == expected),
+            "{components:?}"
+        );
+    }
+
+    #[rstest]
+    fn undeclared_property_pair_without_one_kind_is_unparsed(
+        #[values(
+            "",
+            ":p rdfs:domain :C .",
+            ":p owl:inverseOf :r .",
+            ":q rdfs:range xsd:string .",
+            ":p owl:inverseOf :r . :q rdfs:range xsd:string ."
+        )]
+        evidence: &str,
+        #[values("owl:equivalentProperty", "owl:propertyDisjointWith")] predicate: &str,
+    ) {
+        let (components, complete) =
+            read_undeclared(&format!(":p {predicate} :q . {evidence}"), true);
+        assert!(!complete);
+        assert!(
+            !components.iter().any(|c| matches!(
+                c,
+                Component::EquivalentObjectProperties(_)
+                    | Component::EquivalentDataProperties(_)
+                    | Component::DisjointObjectProperties(_)
+                    | Component::DisjointDataProperties(_)
+            )),
             "{components:?}"
         );
     }
