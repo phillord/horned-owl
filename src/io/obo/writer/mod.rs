@@ -11,7 +11,7 @@
 //! reader re-derives them, so round-trip stays stable. Correctness is checked
 //! by `read(write(read(x))) == read(x)` over the oracle corpus (see tests).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
@@ -20,8 +20,8 @@ use curie::PrefixMapping;
 use crate::error::HornedError;
 use crate::io::{StreamComponent, StreamOntology, chunk_is_full, subject_iri};
 use crate::model::{
-    AnnotatedComponent, AnnotationValue, ClassExpression as CE, Component, ForIRI, Individual,
-    Literal, ObjectPropertyExpression as OPE, Ontology,
+    AnnotatedComponent, Annotation, AnnotationValue, ClassExpression as CE, Component, ForIRI,
+    Individual, Literal, ObjectPropertyExpression as OPE, Ontology,
 };
 use crate::ontology::component_mapped::ComponentMappedOntology;
 use crate::ontology::indexed::ForIndex;
@@ -329,6 +329,10 @@ impl<A: ForIRI> State<A> {
         let mut written = Vec::new();
         let mut idless: BTreeMap<String, String> = BTreeMap::new();
         for ac in comps {
+            if !annotations_fit(ac) {
+                unhandled.push(ac.clone());
+                continue;
+            }
             let mut wrote = false;
             for (owner_iri, line) in clause_lines(ac, &cz) {
                 // An annotation on an entity with no oboInOwl:id (typically an
@@ -796,6 +800,99 @@ fn owl_axioms_value<A: ForIRI>(comps: &[AnnotatedComponent<A>]) -> Result<String
     Ok(escaped)
 }
 
+/// Whether the clause or header line written for `ac` holds all of its
+/// annotations. A component for which it does not goes to `owl-axioms:`.
+fn annotations_fit<A: ForIRI>(ac: &AnnotatedComponent<A>) -> bool {
+    match &ac.component {
+        // Neither `remark:` nor `property_value:` holds a language or nested
+        // annotations.
+        Component::OntologyAnnotation(oa) => {
+            ac.ann.is_empty()
+                && oa.0.ann.is_empty()
+                && !matches!(oa.0.av, AnnotationValue::Literal(Literal::Language { .. }))
+        }
+        // These are never written as clauses.
+        Component::DeclareClass(_)
+        | Component::DeclareObjectProperty(_)
+        | Component::DeclareDataProperty(_)
+        | Component::DeclareAnnotationProperty(_)
+        | Component::DeclareNamedIndividual(_)
+        | Component::DeclareDatatype(_) => ac.ann.is_empty(),
+        Component::AnnotationAssertion(a) => {
+            let ap = a.ann.ap.0.as_ref();
+            if ap == format!("{OIO}id") || ap == format!("{OIO}shorthand") {
+                return ac.ann.is_empty();
+            }
+            // A clause has room for any number of dbxrefs, but only one
+            // synonym type or xref description.
+            let mut single = BTreeSet::new();
+            ac.ann.iter().all(|q| {
+                q.ann.is_empty()
+                    && if is_clause_part(ap, q) {
+                        q.ap.0.as_ref() == format!("{OIO}hasDbXref") || single.insert(&q.ap)
+                    } else {
+                        is_qualifier_value(q)
+                    }
+            })
+        }
+        _ => ac
+            .ann
+            .iter()
+            .all(|q| q.ann.is_empty() && is_qualifier_value(q)),
+    }
+}
+
+/// Whether an annotation on an assertion of `ap` is written as part of the
+/// clause itself, rather than as a qualifier: the dbxref list of `def:` and
+/// `synonym:`, a synonym's type and an xref's description.
+fn is_clause_part<A: ForIRI>(ap: &str, q: &Annotation<A>) -> bool {
+    let is_synonym = || {
+        ["Exact", "Narrow", "Broad", "Related"]
+            .iter()
+            .any(|scope| ap == format!("{OIO}has{scope}Synonym"))
+    };
+    let key = q.ap.0.as_ref();
+    if key == format!("{OIO}hasDbXref") {
+        (ap == IAO_DEF || is_synonym())
+            && match &q.av {
+                AnnotationValue::Literal(l) => is_string(l),
+                AnnotationValue::IRI(_) => true,
+                _ => false,
+            }
+    } else if key == format!("{OIO}hasSynonymType") {
+        is_synonym() && matches!(q.av, AnnotationValue::IRI(_))
+    } else if key == RDFS_LABEL {
+        ap == format!("{OIO}hasDbXref")
+            && matches!(&q.av, AnnotationValue::Literal(l) if is_string(l))
+    } else {
+        false
+    }
+}
+
+/// Whether a `{key="value"}` qualifier reads back as `q`: the reader takes
+/// `name=` and `comment=` values as English, and any other as a string.
+fn is_qualifier_value<A: ForIRI>(q: &Annotation<A>) -> bool {
+    let AnnotationValue::Literal(l) = &q.av else {
+        return false;
+    };
+    match q.ap.0.as_ref() {
+        RDFS_LABEL | RDFS_COMMENT => {
+            matches!(l, Literal::Language { lang, .. } if lang == "en")
+        }
+        _ => is_string(l),
+    }
+}
+
+fn is_string<A: ForIRI>(l: &Literal<A>) -> bool {
+    match l {
+        Literal::Simple { .. } => true,
+        Literal::Datatype { datatype_iri, .. } => {
+            datatype_iri.as_ref() == "http://www.w3.org/2001/XMLSchema#string"
+        }
+        Literal::Language { .. } => false,
+    }
+}
+
 /// Header-level component → header line, or `None`.
 fn header_line<A: ForIRI>(ac: &AnnotatedComponent<A>, cz: &impl Fn(&str) -> String) -> Vec<String> {
     match &ac.component {
@@ -831,17 +928,10 @@ fn header_line<A: ForIRI>(ac: &AnnotatedComponent<A>, cz: &impl Fn(&str) -> Stri
                     vec![format!("default-namespace: {v}")]
                 }
                 _ if ap == RDFS_COMMENT => vec![format!("remark: {}", esc_unquoted(&v))],
-                // A `property_value:` holds neither a language nor nested
-                // annotations; those, and anonymous values, go to `owl-axioms:`.
-                _ if oa.0.ann.is_empty()
-                    && ac.ann.is_empty()
-                    && !matches!(oa.0.av, AnnotationValue::Literal(Literal::Language { .. })) =>
-                {
-                    property_value_clause(ap, &oa.0.av, cz)
-                        .into_iter()
-                        .collect()
-                }
-                _ => vec![],
+                // Anonymous values go to `owl-axioms:`.
+                _ => property_value_clause(ap, &oa.0.av, cz)
+                    .into_iter()
+                    .collect(),
             }
         }
         _ => vec![],
@@ -1115,15 +1205,11 @@ fn annotation_clause<A: ForIRI>(
     // A single xref's description is carried as an `rdfs:label` axiom annotation.
     let xref_desc = axiom_ann
         .iter()
-        .find(|a| a.ap.0.as_ref() == RDFS_LABEL)
+        .find(|a| a.ap.0.as_ref() == RDFS_LABEL && is_clause_part(ap, a))
         .and_then(|a| av_lit(&a.av))
         .map(|d| format!(" \"{}\"", esc_quoted(&d)))
         .unwrap_or_default();
-    // Axiom annotations not consumed as structure (dbxref list / synonym type /
-    // xref description) are the clause's trailing `{qualifier}` block.
-    let consumed =
-        [format!("{OIO}hasDbXref"), format!("{OIO}hasSynonymType"), RDFS_LABEL.to_string()];
-    let quals = meta_quals(axiom_ann, &consumed, cz);
+    let quals = meta_quals(ap, axiom_ann, cz);
     let base = match ap {
         _ if ap == RDFS_LABEL => format!("name: {}", esc_unquoted(&text?)),
         _ if ap == RDFS_COMMENT => format!("comment: {}", esc_unquoted(&text?)),
@@ -1200,16 +1286,15 @@ fn property_value_clause<A: ForIRI>(
 }
 
 /// The trailing `{key="value", …}` block for a meta clause: every axiom
-/// annotation whose property is not in `consumed` (those are rendered as the
-/// clause's dbxref list / synonym type / xref description instead).
+/// annotation which is not part of the clause itself.
 fn meta_quals<A: ForIRI>(
+    ap: &str,
     anns: &crate::model::AnnotationSet<A>,
-    consumed: &[String],
     cz: &impl Fn(&str) -> String,
 ) -> String {
     let mut qs: Vec<String> = anns
         .iter()
-        .filter(|a| !consumed.iter().any(|c| c == a.ap.0.as_ref()))
+        .filter(|a| !is_clause_part(ap, a))
         .filter_map(|a| {
             Some(format!(
                 "{}=\"{}\"",
@@ -1863,6 +1948,75 @@ mod tests {
             text.contains("def: \"some definition\" [http://orcid.org/0000-0002-6601-2165]"),
             "got:\n{text}"
         );
+    }
+
+    /// An axiom with annotations that no qualifier can hold is written to
+    /// `owl-axioms:`, and reads back with all of them.
+    #[test]
+    fn annotations_beyond_qualifiers_round_trip() {
+        let ex = "http://example.org/onto#";
+        let oio = "http://www.geneontology.org/formats/oboInOwl#";
+        let comment = "http://www.w3.org/2000/01/rdf-schema#comment";
+        let label = "http://www.w3.org/2000/01/rdf-schema#label";
+        let annotations = [
+            format!("Annotation(<{ex}p> <{ex}value>)"),
+            format!("Annotation(<{ex}p> \"v\"@fr)"),
+            format!("Annotation(<{ex}p> \"1\"^^<http://www.w3.org/2001/XMLSchema#integer>)"),
+            format!("Annotation(Annotation(<{ex}p> \"inner\") <{ex}p> \"outer\")"),
+            format!("Annotation(<{comment}> \"no language\")"),
+            format!("Annotation(<{comment}> \"v\"@de)"),
+        ];
+        let name = |n: &str| format!("<{ex}{n}>");
+        let mut axioms_in = Vec::new();
+        for (i, ann) in annotations.iter().enumerate() {
+            let c = name(&format!("C{i}"));
+            axioms_in.push(format!("SubClassOf({ann} {c} {})", name("D")));
+            axioms_in.push(format!(
+                "AnnotationAssertion({ann} <{label}> {c} \"a class\")"
+            ));
+        }
+        axioms_in.push(format!(
+            "Declaration({} Class({}))",
+            annotations[0],
+            name("E")
+        ));
+        // Annotations that only mean something on another kind of clause.
+        axioms_in.push(format!(
+            "AnnotationAssertion(Annotation(<{label}> \"d\") <{label}> {} \"a class\")",
+            name("F")
+        ));
+        axioms_in.push(format!(
+            "AnnotationAssertion(Annotation(<{oio}hasSynonymType> {}) <{label}> {} \"a class\")",
+            name("t"),
+            name("G")
+        ));
+        let doc = format!(
+            "Ontology(<http://example.org/onto>\n\
+             Annotation(Annotation(<{ex}p> \"inner\") <{comment}> \"a remark\")\n{}\n)\n",
+            axioms_in.join("\n")
+        );
+        let (a, pm): (SetOntology<RcStr>, curie::PrefixMapping) =
+            crate::io::ofn::reader::read(&mut doc.as_bytes(), Default::default()).unwrap();
+
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> = a.clone().into();
+        let text = String::from_utf8(super::write(Vec::new(), &cmo, Some(&pm)).unwrap()).unwrap();
+        let lost: Vec<_> = axioms(&a)
+            .difference(&axioms(&read(&text)))
+            .cloned()
+            .collect();
+        assert!(lost.is_empty(), "lost {lost:#?} from:\n{text}");
+    }
+
+    /// A dbxref on a clause with no `[...]` list is written as a qualifier.
+    #[test]
+    fn dbxref_on_name_is_a_qualifier() {
+        let doc = "format-version: 1.2\nontology: t\n\n\
+                   [Term]\nid: A\nname: a {hasDbXref=\"X:1\"}\n";
+        let a = read(doc);
+        let cmo: ComponentMappedOntology<RcStr, AnnotatedComponent<RcStr>> = a.clone().into();
+        let text = String::from_utf8(super::write(Vec::new(), &cmo, None).unwrap()).unwrap();
+        assert!(text.contains("name: a {hasDbXref=\"X:1\"}"), "got:\n{text}");
+        assert_eq!(axioms(&a), axioms(&read(&text)));
     }
 
     /// A relation imported from another OBO namespace (e.g. PATO's
