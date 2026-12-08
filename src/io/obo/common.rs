@@ -291,10 +291,6 @@ pub fn gci_subject<A: ForIRI>(
     ]))
 }
 
-pub fn ont_ann<A: ForIRI>(b: &Build<A>, prop: &str, value: &str) -> AnnotatedComponent<A> {
-    component(OntologyAnnotation(lit_ann(b, prop, value)))
-}
-
 /// Expand a datatype id: the standard `xsd`/`rdf`/`rdfs`/`owl` prefixes map to
 /// their namespaces, everything else via the usual id expansion.
 pub fn expand_datatype<A: ForIRI>(dt: &str, ctx: &Context<'_, A>) -> String {

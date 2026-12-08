@@ -16,7 +16,7 @@ use crate::io::obo::common::{
     Context, IAO_DEF, IAO_OBSOLESCENCE_REASON, IAO_TERM_REPLACED_BY, IAO_TERMS_MERGED, OBO_BASE,
     OIO, OWL_DEPRECATED, RDFS_COMMENT, RDFS_LABEL, XSD_BOOLEAN, assertion, component,
     component_ann, expand_datatype, expand_id_with, gci_subject, iri_ann, is_http_iri, lit_ann,
-    obo_prefixes, ont_ann, ope, qual_anns, unescape, unquote, with_anns,
+    obo_prefixes, ope, qual_anns, unescape, unquote, with_anns,
 };
 use crate::model::*;
 
@@ -89,6 +89,7 @@ pub(super) fn header_components<A: ForIRI>(
 
     for c in &h.clauses {
         let val = c.val.map(str::trim);
+        let mut ann = None;
         match c.tag {
             Tag::Ontology => {
                 if let Some(o) = val {
@@ -106,24 +107,14 @@ pub(super) fn header_components<A: ForIRI>(
                 }
             }
             Tag::FormatVersion => {
-                if let Some(v) = val {
-                    out.push(ont_ann(b, &format!("{OIO}hasOBOFormatVersion"), v));
-                }
+                ann = val.map(|v| lit_ann(b, &format!("{OIO}hasOBOFormatVersion"), v));
             }
             Tag::DefaultNamespace => {
-                if let Some(v) = val {
-                    out.push(ont_ann(b, &format!("{OIO}default-namespace"), v));
-                }
+                ann = val.map(|v| lit_ann(b, &format!("{OIO}default-namespace"), v));
             }
-            Tag::Remark => {
-                if let Some(v) = val {
-                    out.push(ont_ann(b, RDFS_COMMENT, &unescape(v)));
-                }
-            }
+            Tag::Remark => ann = val.map(|v| lit_ann(b, RDFS_COMMENT, &unescape(v))),
             Tag::PropertyValue => {
-                if let Some(a) = c.pv.as_ref().and_then(|v| property_value_ann(v, ctx)) {
-                    out.push(component(OntologyAnnotation(a)));
-                }
+                ann = c.pv.as_ref().and_then(|v| property_value_ann(v, ctx));
             }
             // The OBO 1.4 escape hatch: OWL axioms in functional syntax.
             // Parse failures are swallowed, as in the pest reader.
@@ -147,6 +138,11 @@ pub(super) fn header_components<A: ForIRI>(
                 }
             }
             _ => {}
+        }
+        // A header clause's qualifiers annotate its ontology annotation.
+        if let Some(mut a) = ann {
+            a.ann = qual_anns(ctx, &quals_of(&c.quals)).into_iter().collect();
+            out.push(component(OntologyAnnotation(a)));
         }
     }
 
@@ -243,8 +239,8 @@ pub(super) fn frame_components<A: ForIRI>(
     }
 }
 
-fn quals_of(l: &Line<'_>) -> Vec<(String, String)> {
-    l.quals
+fn quals_of(quals: &[(&str, &str)]) -> Vec<(String, String)> {
+    quals
         .iter()
         .map(|(k, v)| (k.to_string(), unquote(v)))
         .collect()
@@ -483,7 +479,7 @@ fn term<A: ForIRI>(
     for line in &f.lines {
         let tag = line.tag;
         has_namespace |= tag == Tag::Namespace;
-        let quals = quals_of(line);
+        let quals = quals_of(&line.quals);
         let subject = || {
             gci_subject(ctx, &iri, &quals)
                 .unwrap_or_else(|| ClassExpression::Class(b.class(iri.clone())))
@@ -659,7 +655,7 @@ fn typedef<A: ForIRI>(
     for line in &f.lines {
         let tag = line.tag;
         has_namespace |= tag == Tag::Namespace;
-        let quals = quals_of(line);
+        let quals = quals_of(&line.quals);
         let qa = qual_anns(ctx, &quals);
         if let Some(c) = meta_assertion(line, &iri, ctx) {
             out.push(with_anns(c, qa));
@@ -794,7 +790,7 @@ fn instance<A: ForIRI>(
     for line in &f.lines {
         let tag = line.tag;
         has_namespace |= tag == Tag::Namespace;
-        let quals = quals_of(line);
+        let quals = quals_of(&line.quals);
         let qa = qual_anns(ctx, &quals);
         if let Some(c) = meta_assertion(line, &iri, ctx) {
             out.push(with_anns(c, qa));

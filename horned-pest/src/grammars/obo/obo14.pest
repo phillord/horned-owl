@@ -191,7 +191,8 @@ EntitySingle = _{ EntityFrame ~ EOI }  // NB(@althonos): for iterative parsers.
 
 // 3.2 Obo Headers
 
-HeaderFrame = { ((HeaderClause | CommentSilent)? ~ nl)* ~ HeaderClause? ~ (nl ~ CommentSilent?)* }
+HeaderFrame = { ((HeaderLine | CommentSilent)? ~ nl)* ~ HeaderLine? ~ (nl ~ CommentSilent?)* }
+HeaderLine  = _{ HeaderClause ~ QualifierList? ~ CommentSilent? }
 
 NaiveDateTime =  { NaiveDate ~ NaiveTime }
 NaiveDate     = ${ NaiveDay ~ ":" ~ NaiveMonth ~ ":" ~ NaiveYear }

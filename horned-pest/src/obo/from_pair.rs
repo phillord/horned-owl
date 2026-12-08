@@ -44,17 +44,20 @@ fn split_line(line: Pair<'_, Rule>) -> (Pair<'_, Rule>, Vec<(String, String)>) {
     for eol in it {
         for p in eol.into_inner() {
             if p.as_rule() == Rule::QualifierList {
-                for q in p.into_inner() {
-                    // Qualifier = QualifierId "=" QuotedString
-                    let mut qi = q.into_inner();
-                    if let (Some(k), Some(v)) = (qi.next(), qi.next()) {
-                        quals.push((k.as_str().to_string(), unquote(v.as_str())));
-                    }
-                }
+                quals.extend(qualifiers(p));
             }
         }
     }
     (clause, quals)
+}
+
+fn qualifiers(list: Pair<'_, Rule>) -> impl Iterator<Item = (String, String)> + '_ {
+    list.into_inner().filter_map(|q| {
+        // Qualifier = QualifierId "=" QuotedString
+        let mut qi = q.into_inner();
+        let (k, v) = (qi.next()?, qi.next()?);
+        Some((k.as_str().to_string(), unquote(v.as_str())))
+    })
 }
 
 /// Iterate `(clause, qualifier-annotations)` for each clause line of a frame.
@@ -137,12 +140,14 @@ pub fn header_to_components<A: ForIRI>(
     // known, rather than emitted eagerly like the other header clauses.
     let mut data_version: Option<String> = None;
 
-    for clause in header.into_inner() {
+    let mut pairs = header.into_inner().peekable();
+    while let Some(clause) = pairs.next() {
         if clause.as_rule() != Rule::HeaderClause {
             continue;
         }
         let (tag, values) = split_clause(clause);
         let val = |i: usize| values.get(i).map(|p| p.as_str().trim());
+        let mut ann = None;
         match tag {
             Rule::OntologyTag => {
                 if let Some(o) = val(0) {
@@ -162,27 +167,16 @@ pub fn header_to_components<A: ForIRI>(
                 }
             }
             Rule::FormatVersionTag => {
-                if let Some(v) = val(0) {
-                    out.push(ont_ann(b, &format!("{OIO}hasOBOFormatVersion"), v));
-                }
+                ann = val(0).map(|v| lit_ann(b, &format!("{OIO}hasOBOFormatVersion"), v));
             }
             Rule::DefaultNamespaceTag => {
-                if let Some(v) = val(0) {
-                    out.push(ont_ann(b, &format!("{OIO}default-namespace"), v));
-                }
+                ann = val(0).map(|v| lit_ann(b, &format!("{OIO}default-namespace"), v));
             }
-            Rule::RemarkTag => {
-                if let Some(v) = val(0) {
-                    out.push(ont_ann(b, RDFS_COMMENT, &unescape(v)));
-                }
-            }
+            Rule::RemarkTag => ann = val(0).map(|v| lit_ann(b, RDFS_COMMENT, &unescape(v))),
             Rule::PropertyValueTag => {
-                if let Some(a) = values
+                ann = values
                     .first()
-                    .and_then(|v| property_value_ann(v.clone(), ctx))
-                {
-                    out.push(component(horned_owl::model::OntologyAnnotation(a)));
-                }
+                    .and_then(|v| property_value_ann(v.clone(), ctx));
             }
             // The OBO 1.4 escape hatch (spec 5.0.4): arbitrary OWL axioms in
             // functional syntax, for anything that doesn't map onto a native
@@ -213,6 +207,14 @@ pub fn header_to_components<A: ForIRI>(
             // SubAnnotationPropertyOf; treat-xrefs-* macros; property_value;
             // date/saved-by/auto-generated-by.
             _ => {}
+        }
+        // A header clause's qualifiers annotate its ontology annotation.
+        if let Some(mut a) = ann {
+            if let Some(list) = pairs.next_if(|p| p.as_rule() == Rule::QualifierList) {
+                let quals: Vec<_> = qualifiers(list).collect();
+                a.ann = qual_anns(ctx, &quals).into_iter().collect();
+            }
+            out.push(component(horned_owl::model::OntologyAnnotation(a)));
         }
     }
 

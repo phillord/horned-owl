@@ -411,3 +411,27 @@ fn plain_literal_is_expanded() {
     literals.sort();
     assert_eq!(literals, crate::model::plain_literal_fixture());
 }
+
+/// The OWL API writes an annotation on an ontology annotation as a
+/// qualifier on its header clause.
+#[test]
+fn header_qualifiers_annotate_the_ontology_annotation() {
+    let name = "ambiguous/anonymous-ontology-annotation-with-annotation";
+    let ontology_annotations = |ont: SetOntology<RcStr>| {
+        ont.into_iter()
+            .filter(|ac| matches!(ac.component, crate::model::Component::OntologyAnnotation(_)))
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+
+    let obo = std::fs::read_to_string(format!("src/ont/owl-obo/{name}.obo")).unwrap();
+    let owx = std::fs::read(format!("src/ont/owl-xml/{name}.owx")).unwrap();
+    let (owx, _): (SetOntology<RcStr>, _) =
+        crate::io::owx::reader::read(&mut &owx[..], Default::default()).unwrap();
+
+    let expected = ontology_annotations(owx);
+    assert_eq!(expected.len(), 1);
+    let mut found = ontology_annotations(nom_read(&obo).unwrap().0);
+    // From `format-version:`, which OWL/XML has no counterpart to.
+    found.retain(|ac| !format!("{ac:?}").contains("hasOBOFormatVersion"));
+    assert_eq!(found, expected);
+}

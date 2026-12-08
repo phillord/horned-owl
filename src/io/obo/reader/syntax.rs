@@ -128,6 +128,8 @@ pub(super) struct HeaderClause<'a> {
     pub val2: Option<&'a str>,
     /// The value of a `property_value:`.
     pub pv: Option<Val<'a>>,
+    /// As [`Line::quals`].
+    pub quals: Vec<(&'a str, &'a str)>,
 }
 
 #[derive(Clone, Debug)]
@@ -406,13 +408,18 @@ fn comment(s: &str) -> Option<&str> {
 
 /// `EOL`: qualifiers, a comment, then the newline.
 fn eol(s: &str) -> PResult<'_, Vec<(&str, &str)>> {
+    let (s, quals) = trailer(s);
+    Some((nl(s)?, quals))
+}
+
+/// `EOL` without its newline.
+fn trailer(s: &str) -> (&str, Vec<(&str, &str)>) {
     let s = skip(s);
     let (s, quals) = match qualifier_list(s) {
         Some((r, q)) => (r, q),
         None => (s, Vec::new()),
     };
-    let s = comment(s).unwrap_or(s);
-    Some((nl(s)?, quals))
+    (comment(s).unwrap_or(s), quals)
 }
 
 // ---------------------------------------------------------------------------
@@ -663,6 +670,7 @@ fn header_clause(s: &str) -> PResult<'_, HeaderClause<'_>> {
         val,
         val2,
         pv: None,
+        quals: Vec::new(),
     };
 
     if let Some((tag, n)) = header_tag(s) {
@@ -779,8 +787,8 @@ pub(super) fn header(s: &str) -> (&str, Header<'_>) {
     loop {
         let mut t = rest;
         let mut clause = None;
-        if let Some((r, c)) = header_clause(t) {
-            t = r;
+        if let Some((r, mut c)) = header_clause(t) {
+            (t, c.quals) = trailer(r);
             clause = Some(c);
         } else if let Some(r) = comment(t) {
             t = r;
@@ -794,9 +802,9 @@ pub(super) fn header(s: &str) -> (&str, Header<'_>) {
         }
     }
     // HeaderClause?
-    if let Some((r, c)) = header_clause(rest) {
+    if let Some((r, mut c)) = header_clause(rest) {
+        (rest, c.quals) = trailer(r);
         clauses.push(c);
-        rest = r;
     }
     // (nl ~ CommentSilent?)*
     while let Some(r) = nl(rest) {
