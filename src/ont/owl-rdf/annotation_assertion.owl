@@ -16,15 +16,21 @@
     <!-- 
     ///////////////////////////////////////////////////////////////////////////////////////
     //
-    // Annotations
+    // Individuals
     //
     ///////////////////////////////////////////////////////////////////////////////////////
      -->
 
 
-    <rdf:Description rdf:about="http://www.example.com/i">
+    
+
+
+    <!-- http://www.example.com/i -->
+
+
+    <owl:NamedIndividual rdf:about="http://www.example.com/i">
         <rdfs:comment xml:lang="en">non-anonymous individual</rdfs:comment>
-    </rdf:Description>
+    </owl:NamedIndividual>
 </rdf:RDF>
 
 

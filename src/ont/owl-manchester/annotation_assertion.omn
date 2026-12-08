@@ -19,7 +19,7 @@ AnnotationProperty: rdfs:comment
 Datatype: rdf:langString
 
     
-Individual: o:i
+Individual: <http://www.example.com/i>
 
     Annotations: 
         rdfs:comment "non-anonymous individual"@en
