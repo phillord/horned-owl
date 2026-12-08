@@ -53,7 +53,8 @@ cargo smart-release \
     --update-crates-index --no-changelog --verbose \
     --auto-publish-of-stable-crates \
     "${EXECUTE[@]}" \
-    horned-owl horned-pest horned-oml horned-bin horned-macro horned-profile
+    horned-owl horned-pest horned-oml horned-bin horned-macro horned-profile \
+    horned-pretty-rdf horned-catalog
 
 # Afterwards: check crates.io really has them (`cargo search horned-owl` --
 # the exit code is not proof, 2.0.0 sat unpublished for a week), fast-forward

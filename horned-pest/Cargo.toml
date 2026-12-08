@@ -1,6 +1,6 @@
 [package]
 name = "horned-pest"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Phillip Lord <phillip.lord@russet.org.uk>"]
 description = "The original pest-based OFN, Manchester and OBO readers for horned-owl; deprecated in favour of the nom readers in horned-owl"
 readme = "README.md"
@@ -12,7 +12,7 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
-horned-owl = {path="..", version="6.0.0", default-features=false}
+horned-owl = {path="..", version="7.0.0", default-features=false}
 curie = "0.1.1"
 pest = "2.9.7"
 pest_derive = "2.9.7"

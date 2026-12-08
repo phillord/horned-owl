@@ -1,6 +1,6 @@
 [package]
 name = "horned-macro"
-version = "6.0.0"
+version = "7.0.0"
 authors = ["Phillip Lord"]
 description = "Write Manchester and OWL Functional Syntax directly in Rust source, checked at compile time"
 readme = "README.md"
@@ -12,7 +12,7 @@ license = "LGPL-3.0"
 proc-macro = true
 
 [dependencies]
-horned-owl = { path = "..", version = "6.0.0" }
+horned-owl = { path = "..", version = "7.0.0" }
 syn = { version = "2", features = ["full"] }
 quote = "1"
 proc-macro2 = "1"

@@ -1,6 +1,6 @@
 [package]
 name = "horned-profile"
-version = "6.0.0"
+version = "7.0.0"
 authors = ["Phillip Lord"]
 description = "OWL 2 profile (EL/QL/RL/DL) conformance checking for horned-owl ontologies"
 readme = "README.md"
@@ -9,7 +9,7 @@ edition = "2024"
 license = "LGPL-3.0"
 
 [dependencies]
-horned-owl = { path = "../", version = "6.0.0" }
+horned-owl = { path = "../", version = "7.0.0" }
 
 [dev-dependencies]
-horned-macro = { path = "../horned-macro", version = "6.0.0" }
+horned-macro = { path = "../horned-macro", version = "7.0.0" }

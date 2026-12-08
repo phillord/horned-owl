@@ -10,8 +10,8 @@ error. The expansion refers to `horned_owl`, so you need both crates:
 
 ```toml
 [dependencies]
-horned-owl = "6.0.0"
-horned-macro = "6.0.0"
+horned-owl = "7.0.0"
+horned-macro = "7.0.0"
 ```
 
 ## Example
