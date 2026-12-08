@@ -2774,10 +2774,26 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                     } else if self.term_is_kind(range, NamedOWLEntityKind::Class, ic) {
                         object.insert(p.clone());
                     }
-                    // A range that is an anonymous class expression.
+                    // A range that is an anonymous class expression, or an
+                    // undeclared IRI other than a built-in datatype, which
+                    // the range axiom takes to be a class.
                     let is_class = match range {
                         Term::OWL(VOWL::Thing | VOWL::Nothing) => true,
                         Term::BNode(id) => self.bnode.contains_key(id),
+                        Term::Iri(r) => {
+                            self.filler_is_data(range, ic) == Some(false)
+                                && !matches!(
+                                    r.as_ref(),
+                                    "http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML"
+                                        | "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON"
+                                        | "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+                                )
+                                && std::iter::once(AsRef::<DeclarationMappedIndex<A, AA>>::as_ref(
+                                    &self.o,
+                                ))
+                                .chain(ic.iter().copied())
+                                .all(|d| d.declaration_kind(r).is_none())
+                        }
                         _ => false,
                     };
                     if is_class {
