@@ -11,6 +11,8 @@ Features:
   from the whole imports closure.
 - The `horned` tools accept IRIs as input, and use an XML catalog, given
   by `--catalog` or found beside the input.
+- `horned reason` runs `horned-reason`, from the `horned-reasoner-bin`
+  crate, once that is installed.
 - The streaming OBO writer accepts header lines at any point in the
   stream.
 - Reading RDF, and holding unannotated components, takes less memory.

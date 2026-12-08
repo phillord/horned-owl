@@ -27,6 +27,11 @@ cargo build --release --bin horned-[TOOLNAME]
 
 using the tools listed below.
 
+### Reasoning
+
+`horned reason` runs `horned-reason`, a program of its own, which must be beside `horned` or on
+the path. It comes with the `horned-reasoner-bin` crate, and has its own options and exit codes.
+
 ### Running
 
 To use one of the utilities described below, run
@@ -81,6 +86,7 @@ catalog and ignores these options, as do `materialize`, `triples` and `unparsed`
 | *materialize*  | `ont`: path     | Parses `ont`, downloading and resolving all of the ontologies imported by `ont`. | [source](src/bin/horned_materialize.rs) |
 | *parse*  | `ont`: path     | Parses `ont` and exits. | [source](src/bin/horned_parse.rs) |
 | *profile*  | `ont`: path, `--profile`: `dl`, `el`, `ql`, `rl` or `all`, `--short`     | Reports which OWL 2 profile(s) (EL/QL/RL/DL) `ont` conforms to. | [source](src/bin/horned_profile.rs) |
+| *reason*  | those of `horned-reason` | Reasons over an ontology. Needs [`horned-reason`](#reasoning). | [source](src/bin/horned.rs) |
 | *round*  | `ont`: path     | Parses `ont` and renders the obtained ontology. | [source](src/bin/horned_round.rs) |
 | *summary*  | `ont`: path     | Parses `ont` and returns statistics related to the obtained ontology. | [source](src/bin/horned_summary.rs) |
 | *triples*  | `ont`: path     | Parses `ont` as RDF/XML and returns the obtained triples. | [source](src/bin/horned_triples.rs) |
