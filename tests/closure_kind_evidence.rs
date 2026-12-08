@@ -177,6 +177,14 @@ fn imported_evidence_decides_other_axioms() {
 }
 
 #[test]
+fn undeclared_range_in_an_import_reads_functional_property() {
+    assert_eq!(
+        with_imported(":p rdfs:range :U .", ":p a owl:FunctionalProperty ."),
+        [ComponentKind::FunctionalObjectProperty]
+    );
+}
+
+#[test]
 fn evidence_passes_between_documents_through_sub_properties() {
     use ComponentKind::*;
     let used = ":i a owl:NamedIndividual ; :q \"x\" .";

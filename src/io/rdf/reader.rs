@@ -5492,6 +5492,49 @@ o:C rdf:type owl:Class .
         );
     }
 
+    // An undeclared range is taken to be a class, as the OWL API does.
+    #[rstest]
+    fn lax_reads_functional_property_by_undeclared_range(
+        #[values(":p rdfs:range :U .", ":p rdfs:subPropertyOf :q . :q rdfs:range :U .")]
+        usage: &str,
+    ) {
+        let ttl = format!(":p a owl:FunctionalProperty . {usage}");
+        let (components, complete) = read_undeclared(&ttl, true);
+        assert!(complete, "{components:?}");
+        assert!(
+            components
+                .iter()
+                .any(|c| c.kind() == ComponentKind::FunctionalObjectProperty),
+            "{components:?}"
+        );
+    }
+
+    #[rstest]
+    fn functional_property_by_range_that_is_not_evidence_is_unparsed(
+        #[values(
+            ("<http://www.w3.org/1999/02/22-rdf-syntax-ns#HTML>", true),
+            ("<http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON>", true),
+            ("<http://www.w3.org/1999/02/22-rdf-syntax-ns#langString>", true),
+            ("<http://www.w3.org/1999/02/22-rdf-syntax-ns#PlainLiteral>", true),
+            ("owl:real", true),
+            (":i . :i a owl:NamedIndividual", true),
+            (":U", false)
+        )]
+        case: (&str, bool),
+    ) {
+        let (range, lax) = case;
+        let ttl = format!(":p a owl:FunctionalProperty ; rdfs:range {range} .");
+        let (components, complete) = read_undeclared(&ttl, lax);
+        assert!(!complete);
+        assert!(
+            !components.iter().any(|c| matches!(
+                c,
+                Component::FunctionalObjectProperty(_) | Component::FunctionalDataProperty(_)
+            )),
+            "{components:?}"
+        );
+    }
+
     #[rstest]
     fn functional_property_without_kind_evidence_is_unparsed(
         #[values(
