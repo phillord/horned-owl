@@ -1,3 +1,56 @@
+Version 7.0.0
+=============
+
+Annotations are now held in `AnnotationSet` rather than `BTreeSet`, and
+several readers give different, more correct, results, hence a major
+version.
+
+Features:
+- The RDF reader reads anonymous individuals in assertions.
+- The RDF reader's `lax` mode takes evidence for the kind of a property
+  from the whole imports closure.
+- The `horned` tools accept IRIs as input, and use an XML catalog, given
+  by `--catalog` or found beside the input.
+- The streaming OBO writer accepts header lines at any point in the
+  stream.
+- Reading RDF, and holding unannotated components, takes less memory.
+
+Changes:
+- `AnnotatedComponent::ann` and `Annotation::ann` are an
+  `AnnotationSet`. `VisitMut::visit_annotation_vec` is now
+  `visit_annotation_set`.
+- `IterableOntologyIndex` no longer has an `Iter` type.
+- `localize_iri_favored` returns an `Option`.
+- `HornedError` gains `InDocument`, for errors in an imported document.
+- An anonymous ontology with no version IRI is read without an
+  `OntologyID`.
+- Anonymous individual labels no longer include `_:`.
+- `xsd:string` and `rdf:PlainLiteral` literals are read as simple or
+  language literals.
+- Relative IRIs in OWL/XML are resolved against `xml:base`.
+- Strict RDF reading leaves one-member n-ary axioms unparsed.
+- The Functional and Manchester Syntax readers fail on nesting deeper
+  than 128 levels.
+- `omn!` and `ofn!` check their syntax with the `nom` readers, so some
+  errors now arrive at compile time.
+- `horned-profile` rejects more ontologies in EL, QL, RL and DL.
+- `horned-catalog` moves to `quick-xml` 0.41, which changes its error
+  type.
+
+Fixes:
+- Many RDF reader and writer fixes, including losses and panics on blank
+  nodes, collections, SWRL rules and annotations.
+- Cyclic imports no longer overflow the stack.
+- Many OBO writer fixes, so that more annotations survive a round trip.
+- The Functional and Manchester Syntax readers know the predefined
+  prefixes.
+- OWL/XML empty elements, CDATA and CURIEs are handled correctly.
+
+Contributors:
+- Phillip Lord
+- Robin Nolte
+
+
 Version 6.0.0
 =============
 

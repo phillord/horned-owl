@@ -38,7 +38,7 @@ To use the latest version of the library in your Rust project, add the following
 ```toml
 [dependencies]
 ...
-horned-owl = "6.0.0"
+horned-owl = "7.0.0"
 ```
 
 Each syntax has a `reader` and a `writer` module under `horned_owl::io`. For example, to read
