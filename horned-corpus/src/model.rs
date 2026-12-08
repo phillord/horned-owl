@@ -213,9 +213,6 @@ pub struct ReasonResult {
     /// which is a large fixed cost, so these are only fair compared against
     /// each other, not against an in-process Rust reasoner.
     pub elapsed_ms: u64,
-    /// Axioms in `robot reason`'s output. Only found in older results files;
-    /// a sweep now records a [`Comparison`] instead.
-    pub inferred_axioms: Option<usize>,
     /// First line of the error, when it failed.
     pub error: Option<String>,
 }

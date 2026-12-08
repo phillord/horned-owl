@@ -457,35 +457,6 @@ fn by_reasoner(records: &[Record]) -> BTreeMap<Reasoner, ReasonStats> {
     out
 }
 
-/// Ontologies where two reasoners both succeeded but inferred a different
-/// number of axioms.
-///
-/// This is the point of running more than one: they should agree, so a
-/// disagreement is either a bug in one of them or -- more usefully here --
-/// an ontology whose constructs they treat differently. Sorted by the size
-/// of the gap.
-fn axiom_disagreements(records: &[Record]) -> Vec<(String, BTreeMap<Reasoner, usize>)> {
-    let mut by_ont: BTreeMap<String, BTreeMap<Reasoner, usize>> = BTreeMap::new();
-    for r in reasonings(records) {
-        if let (ReasonOutcome::Ok, Some(n)) = (r.outcome, r.inferred_axioms) {
-            by_ont
-                .entry(r.ontology.clone())
-                .or_default()
-                .insert(r.reasoner, n);
-        }
-    }
-    let mut v: Vec<_> = by_ont
-        .into_iter()
-        .filter(|(_, counts)| counts.len() > 1 && counts.values().min() != counts.values().max())
-        .collect();
-    v.sort_by_key(|(ont, counts)| {
-        let spread = counts.values().max().unwrap() - counts.values().min().unwrap();
-        (std::cmp::Reverse(spread), ont.clone())
-    });
-    v.truncate(TOP_N);
-    v
-}
-
 /// Per-format-pair rollup: total cases, exact matches, `Outcome::Ok` count.
 struct PairStats {
     count: usize,
@@ -770,32 +741,6 @@ fn render_reason_md(records: &[Record], s: &mut String) {
     s.push('\n');
 
     render_comparison_md(records, s);
-
-    let dis = axiom_disagreements(records);
-    if !dis.is_empty() {
-        s.push_str("### Reasoners Disagreeing on Axiom Count\n\n");
-        s.push_str(
-            "Both reasoners completed but inferred a different number of axioms. \
-             They should agree, so each of these is either a defect in one of them or \
-             an ontology whose constructs they handle differently -- worth a look either \
-             way.\n\n",
-        );
-        s.push_str("| Ontology | Counts | Spread |\n|---|---|---|\n");
-        for (ont, counts) in dis {
-            let shown: Vec<String> = counts
-                .iter()
-                .map(|(r, n)| format!("{}: {n}", reasoner_name(*r)))
-                .collect();
-            let spread = counts.values().max().unwrap() - counts.values().min().unwrap();
-            s.push_str(&format!(
-                "| {} | {} | {} |\n",
-                ont,
-                shown.join(", "),
-                spread
-            ));
-        }
-        s.push('\n');
-    }
 
     // Failures cluster on a few causes (unresolvable imports, files the OWL
     // API won't parse), so the grouped counts say more than a per-ontology
@@ -1181,13 +1126,12 @@ fn render_md(records: &[Record], known: &[KnownFailure]) -> String {
 mod tests {
     use super::*;
 
-    fn reason_rec(ont: &str, r: Reasoner, o: ReasonOutcome, ms: u64, ax: Option<usize>) -> Record {
+    fn reason_rec(ont: &str, r: Reasoner, o: ReasonOutcome, ms: u64) -> Record {
         Record::Reason(ReasonResult {
             ontology: ont.into(),
             reasoner: r,
             outcome: o,
             elapsed_ms: ms,
-            inferred_axioms: ax,
             error: None,
         })
     }
@@ -1238,8 +1182,8 @@ mod tests {
         // A reason-only run has no cases at all; the round-trip sections
         // would be a page of zeroes, so they are skipped entirely.
         let recs = vec![
-            reason_rec("a", Reasoner::Elk, ReasonOutcome::Ok, 100, Some(5)),
-            reason_rec("b", Reasoner::Elk, ReasonOutcome::Timeout, 300, None),
+            reason_rec("a", Reasoner::Elk, ReasonOutcome::Ok, 100),
+            reason_rec("b", Reasoner::Elk, ReasonOutcome::Timeout, 300),
         ];
         let md = render_md(&recs, &[]);
         assert!(md.starts_with("# Reasoning Report"), "{md}");
@@ -1253,47 +1197,14 @@ mod tests {
         // A timeout's elapsed is just the budget, so counting it would
         // describe --timeout rather than the reasoner.
         let recs = vec![
-            reason_rec("a", Reasoner::HermiT, ReasonOutcome::Ok, 10, Some(1)),
-            reason_rec("b", Reasoner::HermiT, ReasonOutcome::Ok, 20, Some(1)),
-            reason_rec("c", Reasoner::HermiT, ReasonOutcome::Ok, 30, Some(1)),
-            reason_rec("d", Reasoner::HermiT, ReasonOutcome::Timeout, 300_000, None),
+            reason_rec("a", Reasoner::HermiT, ReasonOutcome::Ok, 10),
+            reason_rec("b", Reasoner::HermiT, ReasonOutcome::Ok, 20),
+            reason_rec("c", Reasoner::HermiT, ReasonOutcome::Ok, 30),
+            reason_rec("d", Reasoner::HermiT, ReasonOutcome::Timeout, 300_000),
         ];
         let st = &by_reasoner(&recs)[&Reasoner::HermiT];
         assert_eq!(st.median_ok_ms(), Some(20));
         assert_eq!(st.total(), 4);
-    }
-
-    #[test]
-    fn axiom_disagreement_is_reported_and_agreement_is_not() {
-        let recs = vec![
-            // Same ontology, two reasoners, different counts -- a finding.
-            reason_rec("differs", Reasoner::Elk, ReasonOutcome::Ok, 1, Some(10)),
-            reason_rec("differs", Reasoner::HermiT, ReasonOutcome::Ok, 1, Some(14)),
-            // Same ontology, both agree -- not a finding.
-            reason_rec("agrees", Reasoner::Elk, ReasonOutcome::Ok, 1, Some(7)),
-            reason_rec("agrees", Reasoner::HermiT, ReasonOutcome::Ok, 1, Some(7)),
-            // Only one reasoner ran -- nothing to disagree with.
-            reason_rec("alone", Reasoner::Elk, ReasonOutcome::Ok, 1, Some(3)),
-        ];
-        let d = axiom_disagreements(&recs);
-        assert_eq!(d.len(), 1);
-        assert_eq!(d[0].0, "differs");
-
-        let md = render_md(&recs, &[]);
-        assert!(md.contains("Disagreeing on Axiom Count"), "{md}");
-        assert!(md.contains("| differs |"), "{md}");
-        assert!(!md.contains("| agrees |"), "{md}");
-    }
-
-    #[test]
-    fn a_timed_out_reasoner_contributes_no_axiom_count_to_compare() {
-        // Only completed runs are comparable; a timeout must not read as
-        // "inferred nothing" and manufacture a disagreement.
-        let recs = vec![
-            reason_rec("o", Reasoner::Elk, ReasonOutcome::Ok, 1, Some(9)),
-            reason_rec("o", Reasoner::HermiT, ReasonOutcome::Timeout, 300, None),
-        ];
-        assert!(axiom_disagreements(&recs).is_empty());
     }
 
     #[test]
@@ -1465,7 +1376,7 @@ annotation_loss,benign_blanknode,n_unknown,write_us,reread_us,benign_normalised"
         };
         let mut recs: Vec<Record> = ["same", "excused", "wrong", "alone"]
             .iter()
-            .map(|o| reason_rec(o, Reasoner::HermiT, ReasonOutcome::Ok, 1, None))
+            .map(|o| reason_rec(o, Reasoner::HermiT, ReasonOutcome::Ok, 1))
             .collect();
         recs.push(comparison("same", false, 0, 0));
         recs.push(comparison("excused", true, 2, 0));

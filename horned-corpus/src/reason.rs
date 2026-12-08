@@ -237,7 +237,6 @@ pub fn reason_bytes(
                     reasoner,
                     outcome: run.outcome,
                     elapsed_ms: run.elapsed_ms,
-                    inferred_axioms: None,
                     error: run.error,
                 }));
                 answers.extend(run.answer.map(|a| (reasoner, a)));
