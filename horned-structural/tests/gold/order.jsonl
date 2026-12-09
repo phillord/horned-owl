@@ -1,0 +1,15 @@
+{"meta":{"tool":"py-horned-owl","version":"3.0.0","input_sha256":"97c1287f7e40236e819daf5653e735e520e15ef9183ee03fe3fcea776467109e","declared":["http://example.com/B","http://example.com/C","http://example.com/P","http://x.org/D","http://x.org/E"],"counts":{"EquivalentClasses":0,"SubClassOf":11}}}
+{"class":"http://example.com/B","subclasses":["http://example.com/X"],"superclasses":["http://example.com/U"]}
+{"class":"http://example.com/C","subclasses":["http://example.com/V"],"superclasses":["http://example.com/P"]}
+{"class":"http://example.com/P","subclasses":["http://example.com/B","http://example.com/C","http://example.com/P","http://example.com/V","http://www.w3.org/2002/07/owl#Thing","http://x.org/D","http://x.org/E"],"superclasses":[]}
+{"class":"http://example.com/Q","subclasses":[],"superclasses":["http://example.com/P","http://x.org/E"]}
+{"class":"http://example.com/U","subclasses":["http://example.com/B","http://example.com/X"],"superclasses":[]}
+{"class":"http://example.com/V","subclasses":[],"superclasses":["http://example.com/C","http://example.com/P"]}
+{"class":"http://example.com/W","subclasses":["http://example.com/Y","http://x.org/D"],"superclasses":[]}
+{"class":"http://example.com/X","subclasses":[],"superclasses":["http://example.com/B","http://example.com/C","http://example.com/P","http://example.com/U","http://www.w3.org/2002/07/owl#Nothing","http://x.org/D","http://x.org/E"]}
+{"class":"http://example.com/Y","subclasses":[],"superclasses":["http://example.com/B","http://example.com/C","http://example.com/P","http://www.w3.org/2002/07/owl#Nothing","http://x.org/D","http://x.org/E"]}
+{"class":"http://www.w3.org/2002/07/owl#Nothing","subclasses":[],"superclasses":["http://example.com/B","http://example.com/C","http://example.com/P","http://x.org/D","http://x.org/E"]}
+{"class":"http://www.w3.org/2002/07/owl#Thing","subclasses":["http://example.com/B","http://example.com/C","http://example.com/P","http://x.org/D","http://x.org/E"],"superclasses":[]}
+{"class":"http://x.org/D","subclasses":["http://example.com/Y"],"superclasses":["http://example.com/W"]}
+{"class":"http://x.org/E","subclasses":["http://example.com/Q"],"superclasses":["http://example.com/P"]}
+{"roots":["http://example.com/P"]}

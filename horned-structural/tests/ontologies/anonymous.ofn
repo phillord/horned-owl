@@ -1,0 +1,9 @@
+Prefix(:=<http://example.com/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.com/anonymous>
+    Declaration(Class(:A)) Declaration(Class(:R)) Declaration(Class(:S))
+    Declaration(ObjectProperty(:p))
+    SubClassOf(:R ObjectSomeValuesFrom(:p :A))
+    SubClassOf(ObjectSomeValuesFrom(:p :A) :S)
+    EquivalentClasses(:S ObjectIntersectionOf(:A :R))
+)

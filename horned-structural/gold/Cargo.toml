@@ -1,0 +1,22 @@
+[package]
+name = "structural-gold"
+version = "0.1.0"
+description = "Compares horned-structural with its gold standard, py-horned-owl."
+license = "LGPL-3.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+[features]
+# The comparison with py-horned-owl, and its known differences.
+py-compat = ["horned-structural/py-compat", "dep:toml"]
+
+[dependencies]
+anyhow = "1"
+flate2 = "1"
+horned-owl = { path = "../..", version = "7.0.0", default-features = false }
+horned-structural = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = { version = "1", optional = true }

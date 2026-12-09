@@ -1,0 +1,8 @@
+Prefix(:=<http://example.com/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.com/thing>
+    Declaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:D))
+    SubClassOf(:D owl:Thing)
+    SubClassOf(owl:Thing :A)
+    SubClassOf(:B :D)
+)

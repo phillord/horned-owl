@@ -1,0 +1,7 @@
+{"meta":{"tool":"py-horned-owl","version":"3.0.0","input_sha256":"a88672e432a0e38166329f9291f471a187b165760e45d170cb1498da0046f58f","declared":["http://example.com/A","http://example.com/B","http://example.com/C"],"counts":{"EquivalentClasses":0,"SubClassOf":3}}}
+{"class":"http://example.com/A","subclasses":[],"superclasses":["http://example.com/B","http://example.com/C"]}
+{"class":"http://example.com/B","subclasses":["http://example.com/A"],"superclasses":["http://example.com/C"]}
+{"class":"http://example.com/C","subclasses":["http://example.com/A","http://example.com/B"],"superclasses":[]}
+{"class":"http://www.w3.org/2002/07/owl#Nothing","subclasses":[],"superclasses":["http://example.com/A","http://example.com/B","http://example.com/C"]}
+{"class":"http://www.w3.org/2002/07/owl#Thing","subclasses":["http://example.com/A","http://example.com/B","http://example.com/C"],"superclasses":[]}
+{"roots":["http://example.com/C"]}

@@ -1,0 +1,7 @@
+Prefix(:=<http://example.com/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.com/inconsistent>
+    Declaration(Class(:A)) Declaration(Class(:B))
+    SubClassOf(owl:Thing owl:Nothing)
+    SubClassOf(:A :B)
+)

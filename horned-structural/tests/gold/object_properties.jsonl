@@ -1,0 +1,5 @@
+{"meta":{"tool":"py-horned-owl","version":"3.0.0","input_sha256":"6f45fef86b8fc6e92255cd8c1342a61df51c3e1330133e7bfeacc428013cc242","declared":[],"counts":{"EquivalentClasses":0,"SubClassOf":1}}}
+{"class":"http://example.com/C","subclasses":[],"superclasses":[]}
+{"class":"http://www.w3.org/2002/07/owl#Nothing","subclasses":[],"superclasses":[]}
+{"class":"http://www.w3.org/2002/07/owl#Thing","subclasses":[],"superclasses":[]}
+{"roots":[]}

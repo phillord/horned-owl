@@ -1,0 +1,12 @@
+{"meta":{"tool":"py-horned-owl","version":"3.0.0","input_sha256":"65ea6b5b70e8143960e4055c99dd5ac6098fb5bfeb88b7092495d6370d241657","declared":["http://example.com/A","http://example.com/B","http://example.com/C","http://example.com/E","http://example.com/R","http://example.com/T","http://www.w3.org/2002/07/owl#Nothing"],"counts":{"EquivalentClasses":1,"SubClassOf":6}}}
+{"class":"http://example.com/A","subclasses":["http://example.com/A","http://example.com/B","http://example.com/U"],"superclasses":["http://example.com/A","http://example.com/B"]}
+{"class":"http://example.com/B","subclasses":["http://example.com/A","http://example.com/B","http://example.com/U"],"superclasses":["http://example.com/A","http://example.com/B"]}
+{"class":"http://example.com/C","subclasses":[],"superclasses":[]}
+{"class":"http://example.com/E","subclasses":[],"superclasses":[]}
+{"class":"http://example.com/R","subclasses":[],"superclasses":[]}
+{"class":"http://example.com/T","subclasses":[],"superclasses":["http://www.w3.org/2002/07/owl#Thing"]}
+{"class":"http://example.com/U","subclasses":[],"superclasses":["http://example.com/A","http://example.com/B"]}
+{"class":"http://example.com/X","subclasses":[],"superclasses":["http://example.com/A","http://example.com/B","http://example.com/C","http://example.com/E","http://example.com/R","http://example.com/T","http://www.w3.org/2002/07/owl#Nothing"]}
+{"class":"http://www.w3.org/2002/07/owl#Nothing","subclasses":[],"superclasses":["http://example.com/A","http://example.com/B","http://example.com/C","http://example.com/E","http://example.com/R","http://example.com/T","http://www.w3.org/2002/07/owl#Nothing"]}
+{"class":"http://www.w3.org/2002/07/owl#Thing","subclasses":["http://example.com/A","http://example.com/B","http://example.com/C","http://example.com/E","http://example.com/R","http://example.com/T","http://www.w3.org/2002/07/owl#Nothing"],"superclasses":[]}
+{"roots":["http://example.com/C","http://example.com/E"]}

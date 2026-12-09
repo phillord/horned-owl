@@ -1,0 +1,12 @@
+# Where horned-structural differs from py-horned-owl 3.0.0 on purpose.
+#
+# One line for each switch of horned_structural::compat::Compat, saying what
+# the default does instead. A switch without a line, or a line without a
+# switch, fails the comparison.
+
+cycles = "Classes in a cycle are equivalent; none is its own sub or superclass."
+nothing = "A class below owl:Nothing is unsatisfiable, not just given all declared classes as superclasses."
+thing = "owl:Thing is always a superclass; owl:Nothing and unsatisfiable classes are never subclasses."
+declared = "Every class the ontology uses counts, declared or not."
+equivalence = "The named members of EquivalentClasses are equivalent."
+roots = "The roots are the direct subclasses of owl:Thing."

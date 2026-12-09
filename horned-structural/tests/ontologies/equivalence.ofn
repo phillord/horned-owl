@@ -1,0 +1,8 @@
+Prefix(:=<http://example.com/>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Ontology(<http://example.com/equivalence>
+    Declaration(Class(:A)) Declaration(Class(:B)) Declaration(Class(:C)) Declaration(Class(:E)) Declaration(Class(:F))
+    EquivalentClasses(:C :E :F)
+    SubClassOf(:E :A)
+    SubClassOf(:B :F)
+)
