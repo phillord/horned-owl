@@ -711,6 +711,10 @@ from_start! {
                 }
             }
         })?;
+        // Lax reading drops a language beside `xsd:string`.
+        let lang = lang.filter(|_| {
+            !(r.lax && datatype_iri.as_deref() == Some("http://www.w3.org/2001/XMLSchema#string"))
+        });
         Ok(
             match (datatype_iri, lang, literal) {
                 (None, None, literal) =>
@@ -3352,6 +3356,34 @@ pub mod test {
         > = super::read(&mut BROKEN_OWX.as_bytes(), config);
 
         assert!(r.is_ok(), "Expected ontology, got failure: {:?}", r.err());
+    }
+
+    #[test]
+    fn string_literal_with_language_in_lax_mode() {
+        let owx = r#"<?xml version="1.0"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#" ontologyIRI="http://example.org/l">
+    <AnnotationAssertion><AnnotationProperty IRI="http://example.org/l#p"/><IRI>http://example.org/l#a</IRI><Literal datatypeIRI="http://www.w3.org/2001/XMLSchema#string" xml:lang="fr">y</Literal></AnnotationAssertion>
+</Ontology>"#;
+        for lax in [false, true] {
+            let config = ParserConfiguration {
+                lax,
+                ..Default::default()
+            };
+            let r: Result<(SetOntology<RcStr>, PrefixMapping), HornedError> =
+                super::read(&mut owx.as_bytes(), config);
+            if !lax {
+                assert!(r.is_err());
+                continue;
+            }
+            let (ont, _) = r.unwrap();
+            let expected = AnnotationValue::Literal(Literal::Simple {
+                literal: "y".to_string(),
+            });
+            assert!(ont.into_iter().any(|c| matches!(
+                c.component,
+                Component::AnnotationAssertion(a) if a.ann.av == expected
+            )));
+        }
     }
 
     // Regression test: when a <Prefix name="" IRI="...#"/> declaration is present, an
