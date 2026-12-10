@@ -16,8 +16,10 @@ use horned_owl::{
 /// was left of it could not be relied on.
 pub fn read_closure<B: AsRef<Build<RcStr>> + Clone>(
     iri: &IRI<RcStr>,
-    config: RDFParserConfiguration<RcStr, B>,
+    mut config: RDFParserConfiguration<RcStr, B>,
 ) -> Result<SetOntology<RcStr>, HornedError> {
+    // Published ontologies often use annotation properties they do not declare.
+    config.common.lax = true;
     let build = config.common.build.clone();
     let documents = closure_reader::read_to_closure::<_, _, ConcreteRcRDFOntology, _>(iri, config)?;
 

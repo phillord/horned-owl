@@ -303,3 +303,27 @@ fn a_partial_parse_is_refused() {
         "{err}"
     );
 }
+
+/// `A` below `B`, with an annotation by a property that is not declared.
+const UNDECLARED: &str = r#"<?xml version="1.0"?>
+<rdf:RDF xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+     xmlns:skos="http://www.w3.org/2004/02/skos/core#">
+    <owl:Ontology rdf:about="http://example.org/hr"/>
+    <owl:Class rdf:about="http://example.org/hr#B"/>
+    <owl:Class rdf:about="http://example.org/hr#A">
+        <rdfs:subClassOf rdf:resource="http://example.org/hr#B"/>
+        <skos:prefLabel>A</skos:prefLabel>
+    </owl:Class>
+</rdf:RDF>
+"#;
+
+#[test]
+fn an_undeclared_annotation_property_is_read() {
+    let dir = mktemp::Temp::new_dir().unwrap();
+    let path = write(&dir, "undeclared.owl", UNDECLARED);
+    let (code, out, err) = reason(&["classify", path.to_str().unwrap()]);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("http://example.org/hr#A"), "{out}");
+}
