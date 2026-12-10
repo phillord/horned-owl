@@ -16,6 +16,10 @@ publish = false
 horned-owl = { path = "../", version = "7.0.0" }
 horned-profile = { workspace = true }
 horned-pest = { workspace = true }
+# With its default reasoner, horned-structural; the rest are features below.
+horned-reasoner = { path = "../horned-reasoner" }
+horned-catalog = { workspace = true }
+oxrdf = { workspace = true }
 oxrdfio = { workspace = true }
 # horned_owl::io re-exports PrefixMapping only via a private `use curie::
 # PrefixMapping;` (see io/mod.rs), so it is not reachable as
@@ -30,6 +34,18 @@ flate2 = "1"
 rayon = "1"
 sha2 = "0.10"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "json"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+# Add the pellet-rs backend. pellet-rs is AGPL-3.0: a binary built with this
+# feature is AGPL-3.0, as is anything else built in the same cargo invocation
+# that links horned-reasoner. Never add it to the default features.
+pellet = ["horned-reasoner/pellet"]
+# Add the rustdl and whelk-rs backends, once their horned-owl 7.0 releases exist.
+rustdl = ["horned-reasoner/rustdl"]
+whelk = ["horned-reasoner/whelk"]
 
 [dev-dependencies]
 tempfile = "3"

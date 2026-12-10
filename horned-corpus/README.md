@@ -18,7 +18,7 @@ fetch     BioPortal API ──► gzipped corpus + manifest.json    (optional; n
 roundtrip each file ─► detect format ─► read ─► for each target format: write ─► read back
                        ─► canonicalize blank nodes ─► diff models ─► categorize ─► JSONL
 profile   each file ─► detect format ─► read ─► check against OWL 2 EL/QL/RL/DL ─► JSONL
-reason    each file ─► ELK / HermiT / JFact (from ROBOT) ─► outcome + timing + comparison ─► JSONL
+reason    each file ─► ROBOT's and the built-in reasoners ─► outcome + timing + comparison ─► JSONL
 report    results.jsonl ─► cases.csv + summary.json + report.md
 ```
 
@@ -106,6 +106,62 @@ its own JVM with a 4G heap. A JDK is needed: the reasoners are called through
 The reasoners are compared on consistency, the unsatisfiable classes and the direct subsumptions
 (equivalent classes subsume each other). The reference is HermiT, else JFact, else ELK where the
 ontology is in OWL 2 EL. Outside EL, ELK is incomplete, so only what it adds counts against it.
+
+Four reasoners built in through `horned-reasoner` can be named too: `rustdl`, `whelk-rs`,
+`structural` and `pellet-rs`. `structural` reads only the stated hierarchies, so it is checked
+for what it adds. `pellet-rs` needs `cargo build -p horned-corpus --features pellet`; **pellet-rs is
+AGPL-3.0, so a binary built with that feature is too**. Cargo unifies features across a build, so
+build `horned-corpus` on its own, never with `--workspace` or `--all-features` alongside anything
+released.
+
+```sh
+horned-corpus reason --corpus /path/to/ontologies --out reasoned.jsonl \
+    --reasoners elk,hermit,pellet-rs,rustdl,whelk-rs --timeout 300 --memory 4096 --jobs 2
+```
+
+A built-in reasoner reads the same imports closure as ROBOT's, and classifies it in a process of
+its own, with `--timeout` and `--memory` (MiB) as hard limits. A run ends as ok, inconsistent,
+timeout, declined, gave up, out of memory, crashed or failed (the input could not be read). What
+each says of the completeness of its answer, and what it left out, is recorded and reported; an
+answer not known to be complete disagrees only by what it adds. Only ROBOT's reasoners are
+references, so a run with none of them compares nothing.
+
+### W3C test cases
+
+`w3c` runs the W3C OWL 2 test cases against the built-in reasoners, each case in a process of its
+own with `--timeout` and `--memory` limits:
+
+```sh
+horned-corpus w3c --out w3c.jsonl --reasoners rustdl,whelk-rs --jobs 2 --premises premises/
+horned-corpus report --in w3c.jsonl --out-dir w3c-report/
+```
+
+The cases are downloaded from <https://www.w3.org/2009/11/owl-test/> to `dev/` on first use, or
+read from `--tests`; they are W3C's, and not part of this repository. Run are the approved and
+proposed cases of the direct semantics in OWL 2 DL. Each carries its expected result, so no
+reference reasoner is needed. `--premises` writes their premises as a corpus for `roundtrip` and
+`reason`.
+
+`report --in` can be given more than once, to put several runs in one `report.md`.
+
+`--rewrite owx` also writes each ontology in that format (any `roundtrip` format) and asks the
+built-in reasoners again: a difference means that the writer or reader changed what is entailed.
+
+### Timing
+
+Time a chosen set of ontologies one at a time, and report it against earlier runs:
+
+```sh
+horned-corpus reason --corpus bench-set/ --out bench.jsonl --reasoners elk,rustdl --jobs 1
+horned-corpus report --in bench.jsonl --out-dir bench-report/ \
+    --timing bench.jsonl --history timings/
+```
+
+The report gains wall and CPU time, peak memory and a hash of each answer, also written to
+`timings.tsv`. `--history` keeps, for each host (`--host`), `baseline-HOST.tsv`, the first answer
+of each reasoner for each ontology, and `history-HOST.tsv`, every run; runs slower or faster than
+the baseline, answering differently or no longer answering are flagged. Delete rows of the
+baseline to measure from a later run.
 
 `horned-profile`'s checker is pure Rust and cheap. Add `--robot-ground-truth` to cross-validate
 each verdict against ROBOT's `validate-profile` (the OWL API's real checker, so a genuine

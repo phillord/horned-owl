@@ -168,9 +168,8 @@ pub struct ProfileCheckResult {
     pub agreement: BTreeMap<Profile, bool>,
 }
 
-/// A reasoner the `reason` sweep can run an ontology through.
-///
-/// All three are the OWL API implementations in ROBOT's jar.
+/// A reasoner the `reason` sweep can run an ontology through: an OWL API
+/// implementation in ROBOT's jar, or one built in through `horned-reasoner`.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Reasoner {
@@ -184,6 +183,17 @@ pub enum Reasoner {
     /// OWL 2 DL by tableau.
     #[serde(rename = "jfact")]
     JFact,
+    /// Built in: pellet-rs, OWL 2 DL.
+    #[serde(rename = "pellet-rs")]
+    PelletRs,
+    /// Built in: rustdl.
+    Rustdl,
+    /// Built in: whelk-rs, OWL 2 EL.
+    #[serde(rename = "whelk-rs")]
+    WhelkRs,
+    /// Built in: horned-structural, the stated hierarchies only. Incomplete,
+    /// so checked for what it adds and never a reference.
+    Structural,
 }
 
 /// How one reasoner got on with one ontology.
@@ -199,9 +209,16 @@ pub enum ReasonOutcome {
     /// larger ontologies for the DL reasoners, and the main reason a run
     /// needs a timeout at all.
     Timeout,
-    /// ROBOT could not reason at all -- unresolvable imports, a parse
-    /// failure, an unsupported construct.
+    /// No reasoning at all -- unresolvable imports, a parse failure, or any
+    /// failure of ROBOT's that is not one of those below.
     Failed,
+    /// The reasoner would not take the ontology.
+    Declined,
+    /// The reasoner reached no definite answer.
+    GaveUp,
+    OutOfMemory,
+    /// The process died: a panic, an abort or a signal.
+    Crashed,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -209,12 +226,35 @@ pub struct ReasonResult {
     pub ontology: String,
     pub reasoner: Reasoner,
     pub outcome: ReasonOutcome,
-    /// Wall-clock time for the reasoner process, including JVM startup --
-    /// which is a large fixed cost, so these are only fair compared against
-    /// each other, not against an in-process Rust reasoner.
+    /// Wall-clock time for the reasoner process, reading the ontology
+    /// included. ROBOT's include JVM startup, a large fixed cost, so are not
+    /// comparable with a built-in reasoner's.
     pub elapsed_ms: u64,
     /// First line of the error, when it failed.
     pub error: Option<String>,
+}
+
+/// How far a built-in reasoner says its answer can be relied on.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Completeness {
+    Complete,
+    /// Something is known to be missing.
+    Incomplete,
+    /// The reasoner does not say.
+    Unknown,
+}
+
+/// The completeness of one built-in reasoner's answer.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct CompletenessResult {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    /// The reasoner's own version.
+    pub version: String,
+    pub completeness: Completeness,
+    /// What was left out or abandoned, for an incomplete answer.
+    pub reasons: Vec<String>,
 }
 
 /// Where one reasoner's answer differs from the reference's.
@@ -261,6 +301,107 @@ impl Comparison {
     }
 }
 
+/// What a W3C test case asks.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum W3cKind {
+    Consistency,
+    Inconsistency,
+    Entailment,
+    NonEntailment,
+}
+
+impl W3cKind {
+    pub const ALL: [W3cKind; 4] =
+        [W3cKind::Consistency, W3cKind::Inconsistency, W3cKind::Entailment, W3cKind::NonEntailment];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            W3cKind::Consistency => "consistency",
+            W3cKind::Inconsistency => "inconsistency",
+            W3cKind::Entailment => "entailment",
+            W3cKind::NonEntailment => "non-entailment",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.name() == s)
+    }
+}
+
+/// How a built-in reasoner did on a W3C test case.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum W3cVerdict {
+    Pass,
+    /// The expected answer, by finding nothing, without claiming to be
+    /// complete.
+    PassUnproven,
+    /// An expected entailment or inconsistency not found, without claiming
+    /// to be complete.
+    Missed,
+    /// Against the expected answer, and not excused by completeness.
+    Wrong,
+    /// The conclusion has something that cannot be put to a reasoner.
+    NotChecked,
+    /// horned-owl did not read the premise or conclusion completely.
+    Unread,
+    Declined,
+    GaveUp,
+    Timeout,
+    OutOfMemory,
+    Crashed,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct W3cResult {
+    pub test: String,
+    pub kind: W3cKind,
+    /// Whether the case is in OWL 2 EL.
+    pub el: bool,
+    pub reasoner: Reasoner,
+    pub version: String,
+    pub verdict: W3cVerdict,
+    pub elapsed_ms: u64,
+    pub detail: Option<String>,
+}
+
+/// A W3C test case that is not run.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct W3cSkip {
+    pub test: String,
+    pub reason: String,
+}
+
+/// Whether a built-in reasoner answers the same for an ontology that
+/// horned-owl has written out in another format.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RewriteResult {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    pub format: Format,
+    /// `None` if the second run timed out, which says nothing.
+    pub same: Option<bool>,
+    /// How the answers differ.
+    pub detail: Option<String>,
+}
+
+/// What one reasoner's run on one ontology used and answered, for comparing
+/// runs. Its time is in the [`ReasonResult`].
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Measure {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    pub version: String,
+    /// A hash of the ontology's bytes.
+    pub input: String,
+    /// A hash of the answer, if there is one.
+    pub checksum: Option<String>,
+    /// CPU time and peak resident memory, of a built-in reasoner that answers.
+    pub cpu_ms: Option<u64>,
+    pub peak_mb: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(tag = "record", rename_all = "snake_case")]
 pub enum Record {
@@ -270,6 +411,11 @@ pub enum Record {
     Profile(ProfileCheckResult),
     Reason(ReasonResult),
     Comparison(Comparison),
+    Completeness(CompletenessResult),
+    W3c(W3cResult),
+    W3cSkip(W3cSkip),
+    Rewrite(RewriteResult),
+    Measure(Measure),
 }
 
 #[cfg(test)]

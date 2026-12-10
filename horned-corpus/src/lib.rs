@@ -1,3 +1,4 @@
+pub mod builtin;
 pub mod canon;
 pub mod categorize;
 pub mod compare;
@@ -5,6 +6,7 @@ pub mod corpus;
 pub mod detect;
 pub mod diff;
 pub mod fetch;
+pub mod history;
 pub mod known_failures;
 pub mod load;
 pub mod model;
@@ -14,3 +16,4 @@ pub mod reason;
 pub mod report;
 pub mod robot;
 pub mod roundtrip;
+pub mod w3c;

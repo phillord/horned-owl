@@ -33,6 +33,20 @@ impl Answer {
         }
     }
 
+    /// A hash of what the answer says, its completeness apart.
+    pub fn checksum(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update([u8::from(self.consistent)]);
+        for class in &self.unsatisfiable {
+            hash.update(format!("unsat\t{class}\n"));
+        }
+        for (sub, sup) in &self.subsumptions {
+            hash.update(format!("sub\t{sub}\t{sup}\n"));
+        }
+        short_hex(&hash.finalize())
+    }
+
     /// Record an unsatisfiable class.
     pub fn unsatisfiable(&mut self, class: &str) {
         if class != NOTHING {
@@ -46,6 +60,11 @@ impl Answer {
             self.subsumptions.insert((sub.into(), sup.into()));
         }
     }
+}
+
+/// The first eight bytes of a hash, in hex.
+pub(crate) fn short_hex(hash: &[u8]) -> String {
+    hash.iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
 /// Compare every answer for one ontology with the reference's: the first of

@@ -16,3 +16,6 @@
 # pinned ROBOT release, downloaded on first use by robot::robot_ensure()
 /dev/robot-*.jar
 /dev/robot-*.jar.part
+
+# the W3C test cases, downloaded on first use by w3c::tests_ensure()
+/dev/w3c-owl-tests.rdf*

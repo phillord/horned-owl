@@ -107,6 +107,136 @@ pub fn report(records: &[Record], out_dir: &Path, known: &[KnownFailure]) -> any
     Ok(())
 }
 
+/// Add the report of another run to the `report.md` of `out_dir`.
+pub fn append(records: &[Record], out_dir: &Path, known: &[KnownFailure]) -> anyhow::Result<()> {
+    let path = out_dir.join("report.md");
+    let mut s = std::fs::read_to_string(&path)?;
+    s.push('\n');
+    s.push_str(&render_md(records, known));
+    std::fs::write(path, s)?;
+    Ok(())
+}
+
+fn w3c_results(records: &[Record]) -> impl Iterator<Item = &W3cResult> {
+    records.iter().filter_map(|r| match r {
+        Record::W3c(w) => Some(w),
+        _ => None,
+    })
+}
+
+/// Which cases a row of the W3C table counts.
+type W3cRow = Box<dyn Fn(&W3cResult) -> bool>;
+
+const W3C_VERDICTS: [(W3cVerdict, &str); 11] = [
+    (W3cVerdict::Pass, "Pass"),
+    (W3cVerdict::PassUnproven, "Pass, unproven"),
+    (W3cVerdict::Missed, "Missed"),
+    (W3cVerdict::Wrong, "Wrong"),
+    (W3cVerdict::NotChecked, "Not checked"),
+    (W3cVerdict::Unread, "Unread"),
+    (W3cVerdict::Declined, "Declined"),
+    (W3cVerdict::GaveUp, "Gave up"),
+    (W3cVerdict::Timeout, "Timeout"),
+    (W3cVerdict::OutOfMemory, "Out of memory"),
+    (W3cVerdict::Crashed, "Crashed"),
+];
+
+fn render_w3c_md(records: &[Record], s: &mut String) {
+    s.push_str(
+        "## W3C OWL 2 Test Cases\n\n\
+         Approved and proposed cases of the direct semantics in OWL 2 DL. A reasoner is \
+         `Wrong` where it finds what is not so, or misses what is so while claiming to be \
+         complete. `Missed` and `Pass, unproven` are the same without that claim.\n\n",
+    );
+    s.push_str("| Reasoner | Tests | Cases |");
+    for (_, name) in W3C_VERDICTS {
+        s.push_str(&format!(" {name} |"));
+    }
+    s.push_str("\n|---|---|---|");
+    s.push_str(&"---|".repeat(W3C_VERDICTS.len()));
+    s.push('\n');
+    let reasoners: BTreeSet<(Reasoner, &str)> = w3c_results(records)
+        .map(|w| (w.reasoner, w.version.as_str()))
+        .collect();
+    for &(reasoner, version) in &reasoners {
+        let mut rows: Vec<(&str, W3cRow)> =
+            vec![("all", Box::new(|_| true)), ("OWL 2 EL", Box::new(|w| w.el))];
+        for kind in W3cKind::ALL {
+            rows.push((kind.name(), Box::new(move |w| w.kind == kind)));
+        }
+        for (name, row) in rows {
+            let cases: Vec<_> = w3c_results(records)
+                .filter(|w| w.reasoner == reasoner && row(w))
+                .collect();
+            s.push_str(&format!(
+                "| {} {version} | {name} | {} |",
+                reasoner_name(reasoner),
+                cases.len()
+            ));
+            for (verdict, _) in W3C_VERDICTS {
+                s.push_str(&format!(
+                    " {} |",
+                    cases.iter().filter(|w| w.verdict == verdict).count()
+                ));
+            }
+            s.push('\n');
+        }
+    }
+    s.push('\n');
+
+    let mut skipped: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in records {
+        if let Record::W3cSkip(skip) = r {
+            *skipped.entry(&skip.reason).or_default() += 1;
+        }
+    }
+    if !skipped.is_empty() {
+        s.push_str("Not run: ");
+        let list: Vec<String> = skipped
+            .iter()
+            .map(|(reason, n)| format!("{n} {reason}"))
+            .collect();
+        s.push_str(&list.join(", "));
+        s.push_str(".\n\n");
+    }
+
+    for (heading, verdicts) in [
+        (
+            "Wrong or Crashed",
+            &[W3cVerdict::Wrong, W3cVerdict::Crashed][..],
+        ),
+        (
+            "Unread or Not Checked",
+            &[W3cVerdict::Unread, W3cVerdict::NotChecked][..],
+        ),
+    ] {
+        // One line for a case, whichever reasoners it applies to.
+        let mut cases: BTreeMap<(&str, &str, String), Vec<&str>> = BTreeMap::new();
+        for w in w3c_results(records).filter(|w| verdicts.contains(&w.verdict)) {
+            let detail = w.detail.as_deref().unwrap_or_default();
+            let detail: String = detail.replace(['\n', '\r'], " ").replace('|', "\\|");
+            cases
+                .entry((&w.test, w.kind.name(), detail.chars().take(160).collect()))
+                .or_default()
+                .push(reasoner_name(w.reasoner));
+        }
+        if cases.is_empty() {
+            continue;
+        }
+        s.push_str(&format!(
+            "### {heading}\n\n| Test | Kind | Reasoners | Detail |\n|---|---|---|---|\n"
+        ));
+        for ((test, kind, detail), mut who) in cases {
+            who.sort();
+            s.push_str(&format!(
+                "| {test} | {kind} | {} | {detail} |\n",
+                who.join(", ")
+            ));
+        }
+        s.push('\n');
+    }
+}
+
 fn is_stream_target(f: Format) -> bool {
     matches!(
         f,
@@ -298,7 +428,8 @@ fn render_comparison_md(records: &[Record], s: &mut String) {
     s.push_str(
         "Consistency, unsatisfiable classes and direct subsumptions, each against the \
          reference: HermiT, else JFact, else ELK where the ontology is in OWL 2 EL. \
-         ELK outside EL is incomplete, so what it alone misses is not a disagreement.\n\n",
+         Where an answer is not known to be complete (ELK outside EL, or a built-in \
+         reasoner saying so), what it alone misses is not a disagreement.\n\n",
     );
     s.push_str(
         "| Reasoner | Reference | Compared | Identical | Missing only (incomplete) | Disagree |\n",
@@ -417,6 +548,10 @@ struct ReasonStats {
     inconsistent: usize,
     timeout: usize,
     failed: usize,
+    declined: usize,
+    gave_up: usize,
+    out_of_memory: usize,
+    crashed: usize,
     /// Elapsed times of the runs that completed, for a median. Failures and
     /// timeouts are excluded: a timeout's elapsed is just the budget, and
     /// averaging that in would say more about `--timeout` than the reasoner.
@@ -425,7 +560,14 @@ struct ReasonStats {
 
 impl ReasonStats {
     fn total(&self) -> usize {
-        self.ok + self.inconsistent + self.timeout + self.failed
+        self.ok
+            + self.inconsistent
+            + self.timeout
+            + self.failed
+            + self.declined
+            + self.gave_up
+            + self.out_of_memory
+            + self.crashed
     }
 
     /// Median rather than mean: reasoning times are heavily skewed by a few
@@ -452,6 +594,10 @@ fn by_reasoner(records: &[Record]) -> BTreeMap<Reasoner, ReasonStats> {
             ReasonOutcome::Inconsistent => e.inconsistent += 1,
             ReasonOutcome::Timeout => e.timeout += 1,
             ReasonOutcome::Failed => e.failed += 1,
+            ReasonOutcome::Declined => e.declined += 1,
+            ReasonOutcome::GaveUp => e.gave_up += 1,
+            ReasonOutcome::OutOfMemory => e.out_of_memory += 1,
+            ReasonOutcome::Crashed => e.crashed += 1,
         }
     }
     out
@@ -596,6 +742,10 @@ fn summarize(records: &[Record], known: &[KnownFailure]) -> serde_json::Value {
                 "inconsistent": st.inconsistent,
                 "timeout": st.timeout,
                 "failed": st.failed,
+                "declined": st.declined,
+                "gave_up": st.gave_up,
+                "out_of_memory": st.out_of_memory,
+                "crashed": st.crashed,
                 "median_ok_ms": st.median_ok_ms(),
             }),
         );
@@ -716,23 +866,28 @@ fn summarize(records: &[Record], known: &[KnownFailure]) -> serde_json::Value {
 fn render_reason_md(records: &[Record], s: &mut String) {
     s.push_str("## Reasoning\n\n");
     s.push_str(
-        "Every reasoner here runs via ROBOT, so each ontology costs a JVM startup. \
-         Times include that fixed overhead and are only fair compared against each \
-         other.\n\n",
+        "ELK, HermiT and JFact run from ROBOT's jar, and their times include a JVM \
+         startup; the others are built in. Times are only fair compared within one \
+         kind.\n\n",
     );
     s.push_str(
-        "| Reasoner | Ontologies | OK | Inconsistent or incoherent | Timeout | Failed | Median OK |\n",
+        "| Reasoner | Ontologies | OK | Inconsistent or incoherent | Timeout | Failed | Declined \
+         | Gave up | Out of memory | Crashed | Median OK |\n",
     );
-    s.push_str("|---|---|---|---|---|---|---|\n");
+    s.push_str("|---|---|---|---|---|---|---|---|---|---|---|\n");
     for (r, st) in by_reasoner(records) {
         s.push_str(&format!(
-            "| {} | {} | {} | {} | {} | {} | {} |\n",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
             reasoner_name(r),
             st.total(),
             st.ok,
             st.inconsistent,
             st.timeout,
             st.failed,
+            st.declined,
+            st.gave_up,
+            st.out_of_memory,
+            st.crashed,
             st.median_ok_ms()
                 .map(|ms| format!("{ms} ms"))
                 .unwrap_or_else(|| "-".to_string()),
@@ -740,27 +895,149 @@ fn render_reason_md(records: &[Record], s: &mut String) {
     }
     s.push('\n');
 
+    render_completeness_md(records, s);
     render_comparison_md(records, s);
+    render_rewrite_md(records, s);
 
     // Failures cluster on a few causes (unresolvable imports, files the OWL
     // API won't parse), so the grouped counts say more than a per-ontology
     // list would.
-    let mut causes: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut causes: BTreeMap<(Reasoner, &str), usize> = BTreeMap::new();
     for r in reasonings(records) {
         if let Some(e) = r.error.as_deref() {
-            *causes.entry(e).or_default() += 1;
+            *causes.entry((r.reasoner, e)).or_default() += 1;
         }
     }
     if !causes.is_empty() {
         let mut v: Vec<_> = causes.into_iter().collect();
         v.sort_by_key(|(e, n)| (std::cmp::Reverse(*n), *e));
         v.truncate(TOP_N);
-        s.push_str("### Failure Causes\n\n| Count | Message |\n|---|---|\n");
-        for (e, n) in v {
-            s.push_str(&format!("| {n} | {} |\n", e.replace('|', "\\|")));
+        s.push_str("### Failure Causes\n\n| Count | Reasoner | Message |\n|---|---|---|\n");
+        for ((r, e), n) in v {
+            s.push_str(&format!(
+                "| {n} | {} | {} |\n",
+                reasoner_name(r),
+                e.replace('|', "\\|")
+            ));
         }
         s.push('\n');
     }
+}
+
+/// Whether the built-in reasoners answer the same for rewritten ontologies.
+fn render_rewrite_md(records: &[Record], s: &mut String) {
+    let rewrites: Vec<&RewriteResult> = records
+        .iter()
+        .filter_map(|r| match r {
+            Record::Rewrite(w) => Some(w),
+            _ => None,
+        })
+        .collect();
+    let mut counts: BTreeMap<(Reasoner, Format), [usize; 3]> = BTreeMap::new();
+    for w in &rewrites {
+        counts.entry((w.reasoner, w.format)).or_default()[match w.same {
+            Some(true) => 0,
+            Some(false) => 1,
+            None => 2,
+        }] += 1;
+    }
+    if counts.is_empty() {
+        return;
+    }
+    s.push_str(
+        "### Rewritten\n\nThe answers for each ontology as horned-owl writes it in another \
+         format.\n\n| Reasoner | Format | Same | Differ | Timed out |\n\
+         |---|---|---|---|---|\n",
+    );
+    for ((r, format), [same, differ, timeout]) in counts {
+        s.push_str(&format!(
+            "| {} | {} | {same} | {differ} | {timeout} |\n",
+            reasoner_name(r),
+            fmt(format)
+        ));
+    }
+    s.push('\n');
+    if rewrites.iter().all(|w| w.same != Some(false)) {
+        return;
+    }
+    s.push_str("| Ontology | Reasoner | Format | Difference |\n|---|---|---|---|\n");
+    for w in rewrites.iter().filter(|w| w.same == Some(false)) {
+        let detail = w.detail.as_deref().unwrap_or_default();
+        s.push_str(&format!(
+            "| {} | {} | {} | {} |\n",
+            w.ontology,
+            reasoner_name(w.reasoner),
+            fmt(w.format),
+            detail.replace('\n', " ").replace('|', "\\|")
+        ));
+    }
+    s.push('\n');
+}
+
+fn completenesses(records: &[Record]) -> impl Iterator<Item = &CompletenessResult> {
+    records.iter().filter_map(|r| match r {
+        Record::Completeness(c) => Some(c),
+        _ => None,
+    })
+}
+
+/// A reason without the count of axioms it ends with, so that the same reason
+/// from different ontologies is one.
+fn reason_kind(reason: &str) -> &str {
+    match reason.rsplit_once(" x") {
+        Some((kind, n)) if n.parse::<usize>().is_ok() => kind,
+        _ => reason,
+    }
+}
+
+/// What the built-in reasoners said of their own answers.
+fn render_completeness_md(records: &[Record], s: &mut String) {
+    let mut counts: BTreeMap<(Reasoner, &str), [usize; 3]> = BTreeMap::new();
+    let mut reasons: BTreeMap<(Reasoner, &str), BTreeSet<&str>> = BTreeMap::new();
+    for c in completenesses(records) {
+        let n = counts.entry((c.reasoner, &c.version)).or_default();
+        n[match c.completeness {
+            Completeness::Complete => 0,
+            Completeness::Incomplete => 1,
+            Completeness::Unknown => 2,
+        }] += 1;
+        for reason in &c.reasons {
+            reasons
+                .entry((c.reasoner, reason_kind(reason)))
+                .or_default()
+                .insert(&c.ontology);
+        }
+    }
+    if counts.is_empty() {
+        return;
+    }
+    s.push_str(
+        "### Completeness\n\nWhat each built-in reasoner says of its answers.\n\n\
+         | Reasoner | Version | Complete | Incomplete | Unknown |\n|---|---|---|---|---|\n",
+    );
+    for ((r, version), [complete, incomplete, unknown]) in counts {
+        s.push_str(&format!(
+            "| {} | {version} | {complete} | {incomplete} | {unknown} |\n",
+            reasoner_name(r)
+        ));
+    }
+    s.push('\n');
+    if reasons.is_empty() {
+        return;
+    }
+    let mut v: Vec<_> = reasons.into_iter().collect();
+    v.sort_by_key(|(key, ontologies)| (std::cmp::Reverse(ontologies.len()), *key));
+    v.truncate(TOP_N);
+    s.push_str("| Ontologies | Reasoner | Left out or abandoned |\n|---|---|---|\n");
+    for ((r, reason), ontologies) in v {
+        s.push_str(&format!(
+            "| {} | {} | {} |\n",
+            ontologies.len(),
+            reasoner_name(r),
+            reason.replace('|', "\\|")
+        ));
+    }
+    s.push('\n');
 }
 
 /// The profile half of a report: how many ontologies fall in each OWL 2
@@ -816,6 +1093,10 @@ fn reasoner_name(r: Reasoner) -> &'static str {
         Reasoner::Elk => "ELK",
         Reasoner::HermiT => "HermiT",
         Reasoner::JFact => "JFact",
+        Reasoner::PelletRs => "pellet-rs",
+        Reasoner::Rustdl => "rustdl",
+        Reasoner::WhelkRs => "whelk-rs",
+        Reasoner::Structural => "structural",
     }
 }
 
@@ -911,10 +1192,12 @@ fn render_md(records: &[Record], known: &[KnownFailure]) -> String {
     // are, rather than calling a reasoning run a "Round-Trip Report".
     let has_reason = reasonings(records).next().is_some();
     let has_profile = profile_checks(records).next().is_some();
+    let has_w3c = w3c_results(records).next().is_some();
     // A round-trip run in which every source failed to read has sources only.
     let has_cases = cases(records).next().is_some()
         || (!has_reason && !has_profile && sources(records).next().is_some());
     s.push_str(match (has_cases, has_reason, has_profile) {
+        _ if has_w3c => "# W3C Test Report\n\n",
         (false, true, false) => "# Reasoning Report\n\n",
         (false, false, true) => "# Profile Report\n\n",
         _ => "# Corpus Report\n\n",
@@ -932,6 +1215,9 @@ fn render_md(records: &[Record], known: &[KnownFailure]) -> String {
     }
     if has_profile {
         render_profile_md(records, &mut s);
+    }
+    if has_w3c {
+        render_w3c_md(records, &mut s);
     }
     // Everything below is round-trip specific; on a reason- or profile-only
     // run it would be a page of zeroes and empty tables.
@@ -1390,5 +1676,32 @@ annotation_loss,benign_blanknode,n_unknown,write_us,reread_us,benign_normalised"
             "{md}"
         );
         assert!(!md.contains("| excused |"), "{md}");
+    }
+
+    #[test]
+    fn completeness_of_built_in_answers_is_reported() {
+        let answer = |ont: &str, completeness, reasons: &[&str]| {
+            Record::Completeness(CompletenessResult {
+                ontology: ont.into(),
+                reasoner: Reasoner::Rustdl,
+                version: "1".into(),
+                completeness,
+                reasons: reasons.iter().map(|r| r.to_string()).collect(),
+            })
+        };
+        let recs = vec![
+            reason_rec("a", Reasoner::Rustdl, ReasonOutcome::Ok, 1),
+            reason_rec("b", Reasoner::Rustdl, ReasonOutcome::OutOfMemory, 1),
+            answer("a", Completeness::Incomplete, &["left out: Rule x1"]),
+            answer("c", Completeness::Incomplete, &["left out: Rule x7"]),
+            answer("d", Completeness::Unknown, &[]),
+        ];
+        let md = render_md(&recs, &[]);
+        assert!(
+            md.contains("| rustdl | 2 | 1 | 0 | 0 | 0 | 0 | 0 | 1 | 0 |"),
+            "{md}"
+        );
+        assert!(md.contains("| rustdl | 1 | 0 | 2 | 1 |"), "{md}");
+        assert!(md.contains("| 2 | rustdl | left out: Rule |"), "{md}");
     }
 }

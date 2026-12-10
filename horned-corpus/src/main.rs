@@ -1,7 +1,9 @@
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use horned_corpus::model::{Format, Outcome, Reasoner, Record, RunHeader, SourceReadReport};
-use horned_corpus::{corpus, fetch, report, roundtrip};
+use horned_corpus::model::{
+    Format, Outcome, Reasoner, Record, RunHeader, SourceReadReport, W3cKind,
+};
+use horned_corpus::{corpus, fetch, history, report, roundtrip, w3c};
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -136,13 +138,13 @@ enum Cmd {
         #[arg(long = "robot-ground-truth")]
         robot_ground_truth: bool,
     },
-    /// Reason over every ontology in a corpus, via ROBOT's reasoners, and
-    /// compare their consistency, unsatisfiable classes and direct
-    /// subsumptions.
+    /// Reason over every ontology in a corpus, via ROBOT's reasoners and the
+    /// built-in ones, and compare their consistency, unsatisfiable classes
+    /// and direct subsumptions with ROBOT's.
     ///
-    /// Each ontology costs a JVM startup per reasoner, so this is much
+    /// Each ontology costs a JVM startup per ROBOT reasoner, so this is much
     /// slower than the other sweeps -- budget accordingly and use
-    /// --max-bytes. Needs a JDK.
+    /// --max-bytes. ROBOT's reasoners need a JDK.
     Reason {
         /// Directory of ontologies to sweep, as for `roundtrip`.
         #[arg(long)]
@@ -150,7 +152,9 @@ enum Cmd {
         /// JSONL file to stream results into, one record per line.
         #[arg(long)]
         out: PathBuf,
-        /// Which reasoners to run, comma-separated: elk, hermit, jfact.
+        /// Which reasoners to run, comma-separated: elk, hermit, jfact (from
+        /// ROBOT), pellet-rs, rustdl, whelk-rs, structural (built in; pellet-rs
+        /// needs the `pellet` feature).
         #[arg(long, default_value = "elk,hermit")]
         reasoners: String,
         /// Seconds each reasoner gets per ontology before being killed and
@@ -158,8 +162,16 @@ enum Cmd {
         /// larger ontologies; without this one of them stalls the sweep.
         #[arg(long, default_value_t = 300)]
         timeout: u64,
-        /// Worker threads (default: one per core). Each runs its own JVM,
-        /// so this multiplies memory use.
+        /// Formats to write each ontology in, comma-separated as for
+        /// `roundtrip`, and ask the built-in reasoners about again: their
+        /// answers should not change.
+        #[arg(long, default_value = "")]
+        rewrite: String,
+        /// MiB each built-in reasoner may use. ROBOT's JVMs have a 4G heap.
+        #[arg(long, default_value_t = 4096)]
+        memory: u64,
+        /// Worker threads (default: one per core). Each runs one reasoner
+        /// process at a time, so this multiplies memory use.
         #[arg(long)]
         jobs: Option<usize>,
         /// Skip any corpus file whose byte length exceeds this cap.
@@ -172,14 +184,78 @@ enum Cmd {
         #[arg(long)]
         progress: bool,
     },
+    /// Run one built-in reasoner over one file, for `reason`.
+    #[command(hide = true)]
+    ReasonWorker {
+        reasoner: String,
+        input: PathBuf,
+        output: PathBuf,
+    },
+    /// Run the W3C OWL 2 test cases against the built-in reasoners.
+    W3c {
+        /// JSONL file to stream results into, one record per line.
+        #[arg(long)]
+        out: PathBuf,
+        /// The W3C's export of the test cases (default: downloaded to `dev/`).
+        #[arg(long)]
+        tests: Option<PathBuf>,
+        /// Built-in reasoners, comma-separated: pellet-rs, rustdl, whelk-rs,
+        /// structural.
+        #[arg(long, default_value = "rustdl,whelk-rs")]
+        reasoners: String,
+        /// Seconds each reasoner gets for each case.
+        #[arg(long, default_value_t = 30)]
+        timeout: u64,
+        /// MiB each reasoner may use.
+        #[arg(long, default_value_t = 4096)]
+        memory: u64,
+        /// Cases run at once (default: one per core).
+        #[arg(long)]
+        jobs: Option<usize>,
+        /// Run only these cases, by identifier, comma-separated.
+        #[arg(long)]
+        only: Option<String>,
+        /// Write the premise of every case in scope to this directory, a
+        /// corpus for `roundtrip` and `reason`.
+        #[arg(long)]
+        premises: Option<PathBuf>,
+        /// Override the horned-owl version recorded in the run header.
+        #[arg(long = "horned-owl-rev")]
+        horned_owl_rev: Option<String>,
+        /// Print a line to stderr as each case is started.
+        #[arg(long)]
+        progress: bool,
+    },
+    /// Run one W3C test case with one built-in reasoner, for `w3c`.
+    #[command(hide = true)]
+    W3cWorker {
+        reasoner: String,
+        kind: String,
+        dir: PathBuf,
+        output: PathBuf,
+    },
     /// Aggregate a run's JSONL output into a report directory.
     Report {
-        /// JSONL file produced by `roundtrip`, `profile` or `reason`.
-        #[arg(long = "in")]
-        input: PathBuf,
+        /// JSONL file produced by `roundtrip`, `profile`, `reason` or `w3c`.
+        /// Given more than once, `report.md` has a part for each, and the
+        /// other files describe the first.
+        #[arg(long = "in", required = true)]
+        input: Vec<PathBuf>,
         /// Directory to write cases.csv, summary.json and report.md into.
         #[arg(long = "out-dir")]
         out_dir: PathBuf,
+        /// JSONL file of a timed `reason` run (`--jobs 1`), for a timing
+        /// section and `timings.tsv`.
+        #[arg(long)]
+        timing: Option<PathBuf>,
+        /// Directory holding a baseline and history of timings for each host,
+        /// which `--timing` is compared with and added to.
+        #[arg(long, requires = "timing")]
+        history: Option<PathBuf>,
+        /// The name this machine's timings are kept under (default: its
+        /// host name).
+        #[arg(long)]
+        host: Option<String>,
     },
     /// Download a corpus of ontologies from BioPortal.
     Fetch {
@@ -210,7 +286,10 @@ fn parse_reasoners(s: &str) -> anyhow::Result<Vec<Reasoner>> {
         .filter(|r| !r.is_empty())
         .map(|r| {
             Reasoner::parse(r).ok_or_else(|| {
-                anyhow::anyhow!("unknown reasoner {r:?} (known: elk, hermit, jfact)")
+                anyhow::anyhow!(
+                    "unknown reasoner {r:?} (known: elk, hermit, jfact, pellet-rs, rustdl, \
+                     whelk-rs, structural)"
+                )
             })
         })
         .collect()
@@ -464,12 +543,18 @@ fn main() -> anyhow::Result<()> {
             out,
             reasoners,
             timeout,
+            rewrite,
+            memory,
             jobs,
             max_bytes,
             horned_owl_rev,
             progress,
         } => {
-            let backends = horned_corpus::reason::backends(&parse_reasoners(&reasoners)?)?;
+            let rewrites = parse_formats(&rewrite);
+            let backends = horned_corpus::reason::backends(
+                &parse_reasoners(&reasoners)?,
+                memory.saturating_mul(1 << 20),
+            )?;
             let budget = std::time::Duration::from_secs(timeout);
             sweep(
                 &dir,
@@ -478,7 +563,9 @@ fn main() -> anyhow::Result<()> {
                 max_bytes,
                 horned_owl_rev.as_deref(),
                 progress.then_some("reason"),
-                |name, bytes| horned_corpus::reason::reason_bytes(name, bytes, &backends, budget),
+                |name, bytes| {
+                    horned_corpus::reason::reason_bytes(name, bytes, &backends, &rewrites, budget)
+                },
             )?;
         }
         Cmd::Profile {
@@ -499,10 +586,125 @@ fn main() -> anyhow::Result<()> {
                 |name, bytes| roundtrip::profile_bytes(name, bytes, robot_ground_truth),
             )?;
         }
-        Cmd::Report { input, out_dir } => {
-            let recs = horned_corpus::load::load_records(&input)?;
+        Cmd::ReasonWorker {
+            reasoner,
+            input,
+            output,
+        } => {
+            let reasoner = parse_reasoners(&reasoner)?;
+            let &[reasoner] = reasoner.as_slice() else {
+                anyhow::bail!("one reasoner at a time");
+            };
+            horned_corpus::builtin::work(reasoner, &input, &output)?;
+        }
+        Cmd::W3c {
+            out,
+            tests,
+            reasoners,
+            timeout,
+            memory,
+            jobs,
+            only,
+            premises,
+            horned_owl_rev,
+            progress,
+        } => {
+            let reasoners = parse_reasoners(&reasoners)?;
+            // Rejects ROBOT's, and a reasoner this build lacks.
+            for &r in &reasoners {
+                horned_corpus::builtin::BuiltIn::new(r, 0)?;
+            }
+            let export = match tests {
+                Some(path) => path,
+                None => w3c::tests_ensure()?,
+            };
+            let mut cases = w3c::read_tests(&export)?;
+            if let Some(only) = only {
+                let only: Vec<&str> = only.split(',').collect();
+                cases.retain(|t| only.contains(&t.id.as_str()));
+            }
+            if let Some(dir) = premises {
+                std::fs::create_dir_all(&dir)?;
+                for test in cases.iter().filter(|t| t.kind().is_ok()) {
+                    let (name, text) = test.premise().expect("in scope has a premise");
+                    std::fs::write(dir.join(name), text)?;
+                }
+            }
+            let header = Record::Header(RunHeader {
+                horned_owl_rev: resolve_horned_owl_rev(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR")),
+                    horned_owl_rev.as_deref(),
+                ),
+                corpus: export.to_string_lossy().to_string(),
+                started: timestamp(),
+            });
+            let runner = w3c::Runner {
+                timeout: std::time::Duration::from_secs(timeout),
+                memory: memory.saturating_mul(1 << 20),
+            };
+            let writer =
+                std::sync::Mutex::new(std::io::BufWriter::new(std::fs::File::create(&out)?));
+            writeln!(
+                writer.lock().unwrap(),
+                "{}",
+                serde_json::to_string(&header)?
+            )?;
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(jobs.unwrap_or(0))
+                .build()?;
+            let started = std::sync::atomic::AtomicUsize::new(0);
+            let clock = std::time::Instant::now();
+            pool.install(|| {
+                use rayon::prelude::*;
+                cases.par_iter().try_for_each(|test| -> anyhow::Result<()> {
+                    if progress {
+                        let n = started.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+                        eprintln!(
+                            "{}",
+                            progress_line("w3c", n, cases.len(), clock.elapsed(), &test.id)
+                        );
+                    }
+                    let records = runner.run(test, &reasoners)?;
+                    let mut w = writer.lock().unwrap();
+                    for r in &records {
+                        writeln!(w, "{}", serde_json::to_string(r)?)?;
+                    }
+                    w.flush()?;
+                    Ok(())
+                })
+            })?;
+        }
+        Cmd::W3cWorker {
+            reasoner,
+            kind,
+            dir,
+            output,
+        } => {
+            let reasoner = Reasoner::parse(&reasoner).context("unknown reasoner")?;
+            let kind = W3cKind::parse(&kind).context("unknown kind of test")?;
+            w3c::work(reasoner, kind, &dir, &output)?;
+        }
+        Cmd::Report {
+            input,
+            out_dir,
+            timing,
+            history: history_dir,
+            host,
+        } => {
             let known = horned_corpus::known_failures::known_failures();
-            report::report(&recs, &out_dir, &known)?;
+            for (n, input) in input.iter().enumerate() {
+                let recs = horned_corpus::load::load_records(input)?;
+                if n == 0 {
+                    report::report(&recs, &out_dir, &known)?;
+                } else {
+                    report::append(&recs, &out_dir, &known)?;
+                }
+            }
+            if let Some(timing) = timing {
+                let recs = horned_corpus::load::load_records(&timing)?;
+                let host = host.unwrap_or_else(history::host);
+                history::report(&recs, &out_dir, history_dir.as_deref(), &host)?;
+            }
         }
         Cmd::Fetch {
             out,
