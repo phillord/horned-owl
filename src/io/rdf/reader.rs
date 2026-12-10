@@ -1210,6 +1210,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         let a = Term::RDF(VRDF::Type);
         let datatype = Term::RDFS(VRDFS::Datatype);
         let literal: Term<A> = Term::Iri(self.config.build.as_ref().iri(OWL2Datatype::Literal));
+        let lax = self.config.lax;
         self.bnode.retain(|_, v| {
             let typed =
                 |v: &VPosTriple<A>, ty: &Term<A>| v.iter().any(|t| t[1] == a && t[2] == *ty);
@@ -1243,6 +1244,20 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 }
                 v.0.sort();
                 v.0.dedup();
+            }
+
+            // Lax reading takes an unqualified cardinality with a class
+            // to be qualified
+            if lax && v.iter().any(|t| t[1] == Term::OWL(VOWL::OnClass)) {
+                for t in v.0.iter_mut() {
+                    t[1] = match t[1] {
+                        Term::OWL(VOWL::Cardinality) => Term::OWL(VOWL::QualifiedCardinality),
+                        Term::OWL(VOWL::MinCardinality) => Term::OWL(VOWL::MinQualifiedCardinality),
+                        Term::OWL(VOWL::MaxCardinality) => Term::OWL(VOWL::MaxQualifiedCardinality),
+                        _ => continue,
+                    };
+                }
+                v.0.sort();
             }
 
             !v.is_empty()
@@ -1638,7 +1653,39 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             }
         }
 
+        if self.config.lax {
+            self.assert_reified(bnode_to_key.into_values().map(|(key, _)| key));
+        }
+
         Ok(())
+    }
+
+    /// Add those of `reified` that the input does not itself state, so that
+    /// a reification without its base triple still gives its axiom.
+    fn assert_reified(&mut self, reified: impl Iterator<Item = [Term<A>; 3]>) {
+        let mut missing: HashSet<_> = reified.collect();
+        for t in self.simple.iter().map(|t| t.triple()) {
+            missing.remove(t);
+        }
+        for t in self.bnode.values().flat_map(|v| v.iter()) {
+            missing.remove(t);
+        }
+
+        if missing.is_empty() {
+            return;
+        }
+
+        // In a fixed order, as it decides the order of later reading
+        let mut missing: Vec<_> = missing.into_iter().collect();
+        missing.sort();
+        for t in missing {
+            let mut simple = vec![PosTriple(t, 0)];
+            simple = Self::group_triples(simple, &mut self.bnode);
+            self.simple.append(&mut simple);
+        }
+        for v in self.bnode.values_mut() {
+            v.sort();
+        }
     }
 
     /// Process named entity declaration axioms
@@ -3264,6 +3311,15 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                         t.position(),
                     )),
                 },
+                [class, Term::OWL(VOWL::HasKey), nil] if self.config.lax && Self::is_nil(nil) => {
+                    ok_some!(
+                        HasKey {
+                            ce: self.retrieve_to_ce(class)?,
+                            vpe: vec![],
+                        }
+                        .into()
+                    )
+                }
                 [class, Term::OWL(VOWL::HasKey), Term::BNode(bnodeid)] => {
                     ok_some! {
                         {
@@ -6339,5 +6395,50 @@ _:x a owl:NamedIndividual ; :p :i .
         let b = Build::new_rc();
         assert_eq!(id.iri, Some(b.iri("http://example.org/first")));
         assert_eq!(id.viri, Some(b.iri("http://example.org/first/1")));
+    }
+
+    /// Forms which only lax reading takes.
+    #[rstest]
+    #[case::empty_key(":C owl:hasKey rdf:nil .")]
+    #[case::cardinality_with_class(
+        ":D rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; owl:onClass :C ;
+             owl:maxCardinality 1 ] ."
+    )]
+    #[case::reification_alone(
+        "[] a owl:Axiom ; owl:annotatedSource :C ; owl:annotatedProperty rdfs:subClassOf ;
+             owl:annotatedTarget :D ; rdfs:comment \"c\" ."
+    )]
+    #[case::reification_of_a_blank_node_alone(
+        "_:r a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :C .
+         [] a owl:Axiom ; owl:annotatedSource :D ; owl:annotatedProperty rdfs:subClassOf ;
+             owl:annotatedTarget _:r ; rdfs:comment \"c\" ."
+    )]
+    fn lax_only_forms(#[case] body: &str) {
+        let ttl = format!(
+            r#"@prefix : <http://example.org/l#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://example.org/l> a owl:Ontology .
+:C a owl:Class . :D a owl:Class . :p a owl:ObjectProperty .
+{body}"#
+        );
+        let (_, incomplete) = read_ttl_incomplete(&ttl, false).unwrap();
+        assert!(!incomplete.is_complete(), "strict reads {body}");
+
+        let (ont, incomplete) = read_ttl_incomplete(&ttl, true).unwrap();
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let ont: SetOntology<_> = ont.into();
+        let axioms: Vec<_> = ont
+            .into_iter()
+            .filter(|ac| {
+                matches!(
+                    ac.component,
+                    Component::HasKey(_) | Component::SubClassOf(_)
+                )
+            })
+            .collect();
+        assert_eq!(axioms.len(), 1, "{axioms:?}");
+        assert_eq!(axioms[0].ann.len(), usize::from(body.contains("owl:Axiom")));
     }
 }
