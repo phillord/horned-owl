@@ -72,8 +72,8 @@ fine.
 
 ## Checks to run before opening a PR
 
-Run from the repository root of a clean checkout. CI runs the same checks
-through `pre-commit` on every PR.
+Run from the repository root of a clean checkout. CI runs these through
+`pre-commit` on every PR, apart from `cargo check --benches`.
 
 ```sh
 cargo fmt --check --
