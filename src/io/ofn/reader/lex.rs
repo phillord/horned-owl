@@ -215,16 +215,6 @@ pub fn any_full_iri(i: &str) -> PResult<'_, &str> {
     }
 }
 
-/// Does `iri` start with a scheme, so that lax reading takes it as it stands?
-pub fn has_scheme(iri: &str) -> bool {
-    iri.split_once(':').is_some_and(|(scheme, _)| {
-        !scheme.is_empty()
-            && scheme
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
-    })
-}
-
 /// Can `c` be part of an abbreviated IRI or node id in lax reading?
 fn lax_token_char(c: char) -> bool {
     !c.is_whitespace() && !matches!(c, '=' | '"' | '(' | ')' | '<' | '>' | '@' | '^' | '#')

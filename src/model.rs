@@ -176,6 +176,31 @@ impl<A: ForIRI> IRI<A> {
     pub fn underlying(&self) -> A {
         self.0.clone()
     }
+
+    /// Whether this IRI is absolute, as [`is_absolute_iri`] judges it.
+    pub fn is_absolute(&self) -> bool {
+        is_absolute_iri(self.as_ref())
+    }
+}
+
+/// Whether `iri` is absolute: it has a colon, and every character before
+/// the first is a letter, a digit, `.`, `+` or `-`.
+///
+/// This is the test OWL API makes, so it does not check that the rest is a
+/// well-formed IRI, and an IRI that starts with its colon passes.
+///
+/// ```
+/// use horned_owl::model::is_absolute_iri;
+///
+/// assert!(is_absolute_iri("http://example.org/a"));
+/// assert!(!is_absolute_iri("a/b:c"));
+/// ```
+pub fn is_absolute_iri(iri: &str) -> bool {
+    iri.split_once(':').is_some_and(|(scheme, _)| {
+        scheme
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '.' | '+' | '-'))
+    })
 }
 
 impl<A: ForIRI> Deref for IRI<A> {

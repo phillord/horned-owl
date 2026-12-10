@@ -327,10 +327,10 @@ pub(super) fn iri<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, IRI<A>> {
     }
 }
 
-/// The IRI that the text of a full IRI names in lax reading: one without a
-/// scheme follows the default prefix, where one is declared.
+/// The IRI that the text of a full IRI names in lax reading: one that is not
+/// absolute follows the default prefix, where one is declared.
 pub(super) fn resolve(mapping: &PrefixMapping, iri: &str) -> String {
-    if has_scheme(iri) {
+    if is_absolute_iri(iri) {
         return iri.to_string();
     }
     mapping
