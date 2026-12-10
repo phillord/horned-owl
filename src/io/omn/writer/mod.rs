@@ -1051,7 +1051,13 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
                             format!("HasKey: {}{}", ann_prefix(&ac.ann, pm), parts.join(", "))
                         );
                     } else {
-                        misc.push(ac.component.as_manchester_with_prefixes(pm).to_string());
+                        // Functional syntax, which also carries the annotations.
+                        misc.push(if ac.ann.is_empty() {
+                            ac.component.as_manchester_with_prefixes(pm).to_string()
+                        } else {
+                            use crate::io::ofn::writer::AsFunctional as _;
+                            ac.as_functional().to_string()
+                        });
                     }
                 }
 
@@ -1405,6 +1411,37 @@ mod tests {
             s.contains("SubClassOf:"),
             "complex-LHS SubClassOf must appear as a SubClassOf: clause in a Class: frame, got:\n{s}"
         );
+    }
+
+    #[test]
+    fn annotated_key_on_class_expression_roundtrips() {
+        let b = Build::new_rc();
+        let mut o: SetOntology<RcStr> = SetOntology::new_rc();
+        let ann = Annotation {
+            ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#comment"),
+            av: AnnotationValue::Literal(Literal::Simple {
+                literal: "a key".to_string(),
+            }),
+            ann: Default::default(),
+        };
+        o.insert(AnnotatedComponent {
+            component: HasKey {
+                ce: ClassExpression::ObjectIntersectionOf(vec![
+                    b.class("http://t/A").into(),
+                    b.class("http://t/B").into(),
+                ]),
+                vpe: vec![b.object_property("http://t/r").into()],
+            }
+            .into(),
+            ann: [ann].into(),
+        });
+        let amo: TestOnt = o.clone().into();
+        let mut out = Vec::<u8>::new();
+        write(&mut out, &amo, None).unwrap();
+
+        let (back, _): (SetOntology<RcStr>, _) =
+            crate::io::omn::reader::read(out.as_slice(), Default::default()).unwrap();
+        assert_eq!(back, o, "{}", String::from_utf8_lossy(&out));
     }
 
     /// FIX-7: SubClassOf with a complex `sub` is emitted as a `Class: <expr>`
