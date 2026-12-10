@@ -5,6 +5,8 @@ import java.util.Set;
 import org.semanticweb.elk.owlapi.ElkReasonerFactory;
 import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.OWLClass;
+import org.semanticweb.owlapi.model.OWLObjectHasValue;
+import org.semanticweb.owlapi.model.OWLObjectOneOf;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.parameters.Imports;
 import org.semanticweb.owlapi.profiles.OWL2ELProfile;
@@ -54,9 +56,16 @@ public class Classify {
             .allMatch(v -> v.getClass().getSimpleName().startsWith("UseOfUndeclared"));
     }
 
+    /** ELK is not complete for the nominals that OWL 2 EL allows. */
+    private static boolean usesNominals(OWLOntology o) {
+        return o.getLogicalAxioms(Imports.INCLUDED).stream()
+            .flatMap(a -> a.getNestedClassExpressions().stream())
+            .anyMatch(c -> c instanceof OWLObjectOneOf || c instanceof OWLObjectHasValue);
+    }
+
     private static void classify(String name, File input, PrintStream out) throws Exception {
         OWLOntology o = OWLManager.createOWLOntologyManager().loadOntologyFromOntologyDocument(input);
-        boolean complete = !name.equals("ELK") || isEL(o);
+        boolean complete = !name.equals("ELK") || (isEL(o) && !usesNominals(o));
         out.print("complete\t" + complete + "\n");
 
         OWLReasoner r;

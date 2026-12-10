@@ -427,9 +427,9 @@ fn render_comparison_md(records: &[Record], s: &mut String) {
     s.push_str("### Comparison\n\n");
     s.push_str(
         "Consistency, unsatisfiable classes and direct subsumptions, each against the \
-         reference: HermiT, else JFact, else ELK where the ontology is in OWL 2 EL. \
-         Where an answer is not known to be complete (ELK outside EL, or a built-in \
-         reasoner saying so), what it alone misses is not a disagreement.\n\n",
+         reference: HermiT, else JFact, else ELK where the ontology is in OWL 2 EL \
+         without nominals. Where an answer is not known to be complete (ELK \
+         otherwise, or a built-in reasoner saying so), what it alone misses is not a disagreement.\n\n",
     );
     s.push_str(
         "| Reasoner | Reference | Compared | Identical | Missing only (incomplete) | Disagree |\n",

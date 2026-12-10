@@ -105,7 +105,8 @@ its own JVM with a 4G heap. A JDK is needed: the reasoners are called through
 
 The reasoners are compared on consistency, the unsatisfiable classes and the direct subsumptions
 (equivalent classes subsume each other). The reference is HermiT, else JFact, else ELK where the
-ontology is in OWL 2 EL. Outside EL, ELK is incomplete, so only what it adds counts against it.
+ontology is in OWL 2 EL and uses no nominals (`ObjectHasValue`, `ObjectOneOf`). Otherwise ELK is
+incomplete, so only what it adds counts against it.
 
 Four reasoners built in through `horned-reasoner` can be named too: `rustdl`, `whelk-rs`,
 `structural` and `pellet-rs`. `structural` reads only the stated hierarchies, so it is checked
