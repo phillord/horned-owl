@@ -3097,6 +3097,99 @@ mod test {
         assert!(back.i().the_ontology_id_or_default().iri.is_none());
     }
 
+    // The OWL API loses most of these assertions when it writes RDF, so there
+    // is no bubo fixture for them.
+    #[rstest]
+    fn anonymous_individual_cycles_round_trip(#[values(false, true)] streaming: bool) {
+        let b: Build<RcStr> = Build::new_rc();
+        let p = b.object_property("http://www.example.com/p");
+        let assertion = |from: &str, to: &str| -> AnnotatedComponent<RcStr> {
+            ObjectPropertyAssertion {
+                ope: p.clone().into(),
+                from: b.anon(from).into(),
+                to: b.anon(to).into(),
+            }
+            .into()
+        };
+        let mut want: Vec<AnnotatedComponent<RcStr>> =
+            vec![DeclareObjectProperty(p.clone()).into()];
+        // Cycles of one, two and three nodes
+        for (from, to) in [("a", "a"), ("b", "c"), ("c", "b")] {
+            want.push(assertion(from, to));
+        }
+        for (from, to) in [("d", "e"), ("e", "f"), ("f", "d")] {
+            want.push(assertion(from, to));
+        }
+        // A cycle which passes through a class expression and its list
+        want.push(
+            ClassAssertion {
+                ce: ClassExpression::ObjectOneOf(vec![b.anon("g").into()]),
+                i: b.anon("g").into(),
+            }
+            .into(),
+        );
+
+        let formatter = PrettyRdfXmlFormatter::new(
+            Vec::new(),
+            ChunkedRdfXmlFormatterConfig::all().prefix(indexmap![
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#".to_string() => "rdf".to_string(),
+                "http://www.w3.org/2002/07/owl#".to_string() => "owl".to_string()
+            ]),
+        )
+        .unwrap();
+        let out = if streaming {
+            write_stream(
+                formatter,
+                want.clone()
+                    .into_iter()
+                    .map(|ac| Ok(StreamComponent::Component(ac))),
+            )
+            .unwrap()
+        } else {
+            let ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+                want.clone().into_iter().collect();
+            write_to_rdf_formatter(&ont, formatter).unwrap()
+        };
+
+        // Labels are not kept, so check that the assertions join up as before.
+        let got: Vec<_> = read_ok(&mut out.as_slice()).into_iter().collect();
+        assert_eq!(got.len(), want.len(), "{}", String::from_utf8_lossy(&out));
+        assert_eq!(cycle_lengths(&got), [1, 2, 2, 3, 3, 3]);
+        assert!(got.iter().any(|ac| matches!(
+            &ac.component,
+            Component::ClassAssertion(ClassAssertion {
+                ce: ClassExpression::ObjectOneOf(members),
+                i,
+            }) if members == std::slice::from_ref(i)
+        )));
+    }
+
+    /// For each node of an object property assertion between anonymous
+    /// individuals, the number of assertions to follow to return to it.
+    fn cycle_lengths(components: &[AnnotatedComponent<RcStr>]) -> Vec<usize> {
+        let next: std::collections::HashMap<_, _> = components
+            .iter()
+            .filter_map(|ac| match &ac.component {
+                Component::ObjectPropertyAssertion(ope) => Some((&ope.from, &ope.to)),
+                _ => None,
+            })
+            .collect();
+        let mut lengths: Vec<_> = next
+            .keys()
+            .map(|&start| {
+                let mut node = next[start];
+                let mut n = 1;
+                while node != start && n <= next.len() {
+                    node = next[node];
+                    n += 1;
+                }
+                n
+            })
+            .collect();
+        lengths.sort();
+        lengths
+    }
+
     #[test]
     fn single_member_different_individuals_does_not_panic() {
         let b = Build::new_rc();

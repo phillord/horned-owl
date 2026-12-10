@@ -829,6 +829,12 @@ where
     fn object_count(&self, bn: &PBlankNode<A>) -> usize {
         self.bnode_object_count.get(bn).copied().unwrap_or(0)
     }
+
+    /// Count one more reference to `bn`, so that it is written where it
+    /// is, with its `rdf:nodeID`, rather than nested in a referrer.
+    fn keep_in_place(&mut self, bn: &PBlankNode<A>) {
+        *self.bnode_object_count.entry(bn.clone()).or_insert(0) += 1;
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1330,23 +1336,27 @@ where
     }
 
     pub fn format_chunk(&mut self, mut chunk: PChunk<A>) -> Result<(), io::Error> {
-        loop {
-            let optet = chunk.pop_front();
-            if let Some(et) = optet {
-                // If this is a blank node
-                if let PNamedOrBlankNode::BlankNode(bn) = et.subject() {
-                    // And there is later triple which will reference this as an object
-                    if chunk.object_count(bn) == 1 {
+        // Entries put back since one was last written
+        let mut postponed = 0;
+        while let Some(et) = chunk.pop_front() {
+            // If this is a blank node
+            if let PNamedOrBlankNode::BlankNode(bn) = et.subject() {
+                // And there is later triple which will reference this as an object
+                if chunk.object_count(bn) == 1 {
+                    if postponed <= chunk.queue.len() {
                         // Don't render it here, but later
                         chunk.push_back(et);
+                        postponed += 1;
                         continue;
                     }
+                    // All that is left waits to be nested, so there is
+                    // a cycle: break it here.
+                    chunk.keep_in_place(bn);
                 }
-
-                self.format_removed_expanded(&et, &mut chunk)?;
-            } else {
-                break;
             }
+
+            postponed = 0;
+            self.format_removed_expanded(&et, &mut chunk)?;
         }
         Ok(())
     }
@@ -1838,6 +1848,31 @@ r###"<?xml version="1.0" encoding="UTF-8"?>
     </rdf:Description>
     <rdf:Description rdf:about="http://example.org/basket">
         <ex:hasFruit rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+    </rdf:Description>
+</rdf:RDF>"###,
+            spec_prefix(),
+        )
+    }
+
+    /// No node of a cycle can be nested in all of the others, so one of them
+    /// is written at the top level, with the `rdf:nodeID` that closes it.
+    #[test]
+    fn blank_node_cycles() {
+        nt_xml_roundtrip_prefix(
+            r###"_:a <http://example.org/stuff/1.0/knows> _:b .
+_:b <http://example.org/stuff/1.0/knows> _:a .
+_:c <http://example.org/stuff/1.0/knows> _:c ."###,
+            r###"<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:ex="http://example.org/stuff/1.0/">
+    <rdf:Description rdf:nodeID="a">
+        <ex:knows>
+            <rdf:Description>
+                <ex:knows rdf:nodeID="a"/>
+            </rdf:Description>
+        </ex:knows>
+    </rdf:Description>
+    <rdf:Description rdf:nodeID="c">
+        <ex:knows rdf:nodeID="c"/>
     </rdf:Description>
 </rdf:RDF>"###,
             spec_prefix(),
