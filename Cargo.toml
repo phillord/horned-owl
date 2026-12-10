@@ -34,8 +34,8 @@ tempfile = "3"
 thin-vec = "0.2.21"
 
 [workspace]
-members=["horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner"]
-default-members=[".", "horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner"]
+members=["horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner", "horned-reasoner-bin"]
+default-members=[".", "horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner", "horned-reasoner-bin"]
 
 [workspace.dependencies]
 indexmap="1.0.2"

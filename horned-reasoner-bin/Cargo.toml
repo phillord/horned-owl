@@ -1,0 +1,35 @@
+[package]
+name = "horned-reasoner-bin"
+version = "0.1.0"
+authors = ["Phillip Lord"]
+description = "Reason over OWL Ontologies from the command line"
+readme = "README.md"
+repository = "https://github.com/phillord/horned-owl"
+edition = "2024"
+rust-version = "1.89"
+license = "LGPL-3.0"
+publish = false
+
+[dependencies]
+clap = "3.2.2"
+horned-bin = { path = "../horned-bin", version = "7.0.0" }
+horned-owl = { path = "../", version = "7.0.0" }
+horned-reasoner = { path = "../horned-reasoner" }
+
+[features]
+# Read OML (.oml) files.
+oml = ["horned-bin/oml"]
+# Add pellet-rs. pellet-rs is AGPL-3.0: a binary built with this feature is
+# AGPL-3.0. Never add it to the default features.
+pellet = ["horned-reasoner/pellet"]
+# Add the rustdl and whelk-rs reasoners, once their horned-owl 7.0 releases exist.
+rustdl = ["horned-reasoner/rustdl"]
+whelk = ["horned-reasoner/whelk"]
+
+[dev-dependencies]
+assert_cmd = "2.1.1"
+mktemp = { workspace = true }
+
+[[bin]]
+name = "horned-reason"
+path = "src/bin/horned_reason.rs"
