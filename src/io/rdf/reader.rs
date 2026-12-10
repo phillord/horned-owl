@@ -1184,8 +1184,9 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         let mut viri: Option<IRI<_>> = None;
 
         self.simple.retain(|t| match t.triple() {
+            // The first header stated names the ontology.
             [Term::Iri(s), Term::RDF(VRDF::Type), Term::OWL(VOWL::Ontology)] => {
-                iri = Some(s.clone());
+                iri.get_or_insert_with(|| s.clone());
                 false
             }
             [Term::Iri(s), Term::OWL(VOWL::VersionIRI), Term::Iri(ob)]
@@ -6320,5 +6321,23 @@ _:x a owl:NamedIndividual ; :p :i .
         ];
         expected.sort();
         assert_eq!(components, expected);
+    }
+
+    /// The first ontology header stated names the ontology.
+    #[test]
+    fn first_ontology_header_names_the_ontology() {
+        let (ont, incomplete) = read_ttl_incomplete(
+            r#"@prefix owl: <http://www.w3.org/2002/07/owl#> .
+<http://example.org/first> a owl:Ontology ; owl:versionIRI <http://example.org/first/1> .
+<http://example.org/second> a owl:Ontology ."#,
+            false,
+        )
+        .unwrap();
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let ont: SetOntology<_> = ont.into();
+        let id = ont.i().the_ontology_id_or_default();
+        let b = Build::new_rc();
+        assert_eq!(id.iri, Some(b.iri("http://example.org/first")));
+        assert_eq!(id.viri, Some(b.iri("http://example.org/first/1")));
     }
 }
