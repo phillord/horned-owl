@@ -1390,21 +1390,30 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
     }
 
     /// Point an `owl:annotatedTarget` that is a structural copy of a
-    /// property chain list at the list in the axiom itself.
+    /// list (of a property chain, key or disjoint union) at the list in
+    /// the axiom itself.
     ///
     /// The OWL API writes the annotated target as a fresh list rather than
     /// sharing the list node, so the key would otherwise never match the
     /// axiom's triple. The copy is dropped as nothing else refers to it.
-    fn original_chain_list(&mut self, key: [Term<A>; 3]) -> [Term<A>; 3] {
-        let [subject, Term::OWL(VOWL::PropertyChainAxiom), Term::BNode(copy)] = &key else {
+    fn original_list(&mut self, key: [Term<A>; 3]) -> [Term<A>; 3] {
+        let [
+            subject,
+            predicate @ Term::OWL(VOWL::PropertyChainAxiom | VOWL::HasKey | VOWL::DisjointUnionOf),
+            Term::BNode(copy),
+        ] = &key
+        else {
             return key;
         };
         let Some(items) = self.bnode_seq.get(copy) else {
             return key;
         };
         let original = self.simple.iter().find_map(|t| match t.triple() {
-            [s, Term::OWL(VOWL::PropertyChainAxiom), Term::BNode(list)]
-                if s == subject && list != copy && self.bnode_seq.get(list) == Some(items) =>
+            [s, p, Term::BNode(list)]
+                if s == subject
+                    && p == predicate
+                    && list != copy
+                    && self.bnode_seq.get(list) == Some(items) =>
             {
                 Some(list.clone())
             }
@@ -1460,7 +1469,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                         p.clone(),
                         ob.clone(),
                     ]);
-                    let key = self.original_chain_list(key);
+                    let key = self.original_list(key);
                     let annotations = self.parse_annotations(ann)?;
                     let idx = match self.ann_map.entry(key.clone()) {
                         Entry::Occupied(mut e) => e.get_mut().push(annotations),
