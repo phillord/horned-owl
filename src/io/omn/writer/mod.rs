@@ -1029,7 +1029,10 @@ fn write_frames<A: ForIRI, AA: ForIndex<A>, W: Write>(
 
                 // ---- HasKey ----
                 Component::HasKey(ax) => {
-                    if let crate::model::ClassExpression::Class(c) = &ax.ce {
+                    // A frame clause cannot state a key without properties.
+                    if let crate::model::ClassExpression::Class(c) = &ax.ce
+                        && !ax.vpe.is_empty()
+                    {
                         let parts: Vec<String> = ax
                             .vpe
                             .iter()
@@ -1441,6 +1444,40 @@ mod tests {
 
         let (back, _): (SetOntology<RcStr>, _) =
             crate::io::omn::reader::read(out.as_slice(), Default::default()).unwrap();
+        assert_eq!(back, o, "{}", String::from_utf8_lossy(&out));
+    }
+
+    #[rstest]
+    fn key_without_properties_roundtrips(#[values(false, true)] annotated: bool) {
+        let b = Build::new_rc();
+        let mut ann = AnnotationSet::new();
+        if annotated {
+            ann.insert(Annotation {
+                ap: b.annotation_property("http://www.w3.org/2000/01/rdf-schema#comment"),
+                av: AnnotationValue::Literal(Literal::Simple {
+                    literal: "a key".to_string(),
+                }),
+                ann: Default::default(),
+            });
+        }
+        let mut o: SetOntology<RcStr> = SetOntology::new_rc();
+        o.insert(DeclareClass(b.class("http://t/A")));
+        o.insert(DeclareClass(b.class("http://t/B")));
+        o.insert(AnnotatedComponent {
+            component: HasKey {
+                ce: b.class("http://t/A").into(),
+                vpe: vec![],
+            }
+            .into(),
+            ann,
+        });
+        let amo: TestOnt = o.clone().into();
+        let mut out = Vec::<u8>::new();
+        write(&mut out, &amo, None).unwrap();
+
+        let (back, _): (SetOntology<RcStr>, _) =
+            crate::io::omn::reader::read(out.as_slice(), Default::default())
+                .unwrap_or_else(|e| panic!("{e}\n{}", String::from_utf8_lossy(&out)));
         assert_eq!(back, o, "{}", String::from_utf8_lossy(&out));
     }
 

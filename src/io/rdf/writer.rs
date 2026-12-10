@@ -32,8 +32,8 @@ pub struct RDFWriterConfiguration {
     ///   minimum-arity constraints -- e.g. a single-member
     ///   `DifferentIndividuals` (or `DisjointObjectProperties`/
     ///   `DisjointDataProperties`), which OWL-API itself has been observed
-    ///   to write into real-world ontologies -- are still faithfully
-    ///   serialised.
+    ///   to write into real-world ontologies, or a `HasKey` without
+    ///   properties -- are still faithfully serialised.
     /// - IRIs are written out as-is, without the RFC 3987 escaping scan
     ///   added for #232; this is the pre-#232 (fast) behaviour.
     /// - undeclared classes in `EquivalentClasses` are typed `owl:Class`,
@@ -589,8 +589,7 @@ fn render_vec_subject<
         }
         rest = Some(bn.clone())
     }
-    // Panic if Vec is zero length!
-    Ok(rest.unwrap())
+    Ok(rest.unwrap_or_else(|| ng.nn(RDF::Nil).into()))
 }
 
 // TODO This code is an almost exact duplicate of render_vec_slice. Why do I need both?
@@ -616,8 +615,7 @@ where
             }
             rest = Some(bn.clone().into())
         }
-        // Panic if Vec is zero length!
-        Ok(rest.unwrap())
+        Ok(rest.unwrap_or_else(|| ng.nn(RDF::Nil).into()))
     }
 }
 
@@ -1800,17 +1798,20 @@ fn nary<A: ForIRI, F: RdfFormatter<A, W>, R: Render<A, F, PNamedOrBlankNode<A>, 
 render_to_vec! {
     HasKey, self, f, ng,
     {
-        //T(CE) owl:hasKey T(SEQ OPE1 ... OPEm DPE1 ... DPEn ) .
-        let node_ce:PNamedOrBlankNode<_> = self.ce.render(f, ng)?;
-        let node_vpe = render_vec_subject(&self.vpe, f, ng)?;
-        // let g:String = &self.vpe[0];
-        // let node_vpe:PTerm<_> = g.render(f, ng)?;
+        // A key without properties is invalid per the OWL 2 spec.
+        if self.vpe.is_empty() && !ng.lax {
+            Ok(vec![])
+        } else {
+            //T(CE) owl:hasKey T(SEQ OPE1 ... OPEm DPE1 ... DPEn ) .
+            let node_ce:PNamedOrBlankNode<_> = self.ce.render(f, ng)?;
+            let node_vpe = render_vec_subject(&self.vpe, f, ng)?;
 
-        Ok(
-            triples_to_vec!(
-                f, node_ce, ng.nn(OWL::HasKey), node_vpe
+            Ok(
+                triples_to_vec!(
+                    f, node_ce, ng.nn(OWL::HasKey), node_vpe
+                )
             )
-        )
+        }
     }
 }
 
@@ -3188,6 +3189,62 @@ mod test {
             .collect();
         lengths.sort();
         lengths
+    }
+
+    // A key without properties is not valid OWL 2, so there is no bubo
+    // fixture for it.
+    #[rstest]
+    fn empty_key_lax_vs_strict(
+        #[values(false, true)] lax: bool,
+        #[values(false, true)] named: bool,
+    ) {
+        let b: Build<RcStr> = Build::new_rc();
+        let a: ClassExpression<RcStr> = b.class("http://www.example.com/A").into();
+        let ce = if named {
+            a
+        } else {
+            ClassExpression::ObjectIntersectionOf(vec![
+                a,
+                b.class("http://www.example.com/B").into(),
+            ])
+        };
+        let mut ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+            ComponentMappedOntology::new_rc();
+        ont.insert(HasKey { ce, vpe: vec![] });
+
+        let formatter = WriterQuadSerializerAdaptor::new(
+            RdfSerializer::from_format(oxrdfio::RdfFormat::NTriples).for_writer(Vec::new()),
+        );
+        let out =
+            write_to_rdf_formatter_with_config(&ont, formatter, RDFWriterConfiguration { lax })
+                .unwrap();
+        let out = String::from_utf8(out).unwrap();
+
+        let key = "<http://www.w3.org/2002/07/owl#hasKey> \
+                   <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil> .";
+        assert_eq!(out.contains(key), lax, "{out}");
+        assert_eq!(out.is_empty(), !lax, "{out}");
+    }
+
+    #[test]
+    fn empty_list_is_written_as_nil() {
+        let b: Build<RcStr> = Build::new_rc();
+        let mut ont: ComponentMappedOntology<RcStr, Rc<AnnotatedComponent<RcStr>>> =
+            ComponentMappedOntology::new_rc();
+        // One list of class expressions and one of individuals
+        for sup in
+            [ClassExpression::ObjectIntersectionOf(vec![]), ClassExpression::ObjectOneOf(vec![])]
+        {
+            ont.insert(SubClassOf {
+                sub: b.class("http://www.example.com/A").into(),
+                sup,
+            });
+        }
+
+        let mut out = Vec::new();
+        write(&mut out, &ont, None).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert_eq!(out.matches("rdf-syntax-ns#nil").count(), 2, "{out}");
     }
 
     #[test]
