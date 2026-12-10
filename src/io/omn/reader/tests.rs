@@ -496,3 +496,76 @@ fn plain_literal_is_expanded() {
     literals.sort();
     assert_eq!(literals, crate::model::plain_literal_fixture());
 }
+
+fn lax_read(doc: &str) -> Read {
+    let build = crate::model::Build::new_rc();
+    let mut config = crate::io::ParserConfiguration::new(&build);
+    config.lax = true;
+    super::read(doc.as_bytes(), config)
+}
+
+/// `odd` is an error in strict mode, and in lax mode reads as `plain` does
+/// in strict mode.
+#[rstest]
+#[case::any_full_iri("Class: <http://e.com/a|b>", "Class: <http://e.com/a%7Cb>")]
+#[case::prefix_name_alone("Class: A SubClassOf: ex:", "Class: A SubClassOf: <http://e.com/ex#>")]
+#[case::exponent(
+    "Individual: i Facts: p 1e3",
+    "Individual: i Facts: p \"1e3\"^^xsd:decimal"
+)]
+#[case::undeclared_dc(
+    "AnnotationProperty: dc:title",
+    "AnnotationProperty: <http://purl.org/dc/elements/1.1/title>"
+)]
+fn lax_forms(#[case] odd: &str, #[case] plain: &str) {
+    const HEAD: &str = "Prefix: : <http://e.com/o#>\nPrefix: ex: <http://e.com/ex#>\n\
+                        Prefix: xsd: <http://www.w3.org/2001/XMLSchema#>\n\
+                        Ontology: <http://e.com/o>\nDataProperty: p\n";
+    let odd = format!("{HEAD}{odd}\n");
+    assert!(nom_read(&odd).is_err(), "strict accepts {odd}");
+    let (found, _) = lax_read(&odd).unwrap();
+
+    // `|` is no IRI character, so strict mode cannot state that case.
+    if plain.contains("%7C") {
+        assert!(
+            format!("{found:?}").contains("http://e.com/a|b"),
+            "{found:?}"
+        );
+    } else {
+        assert_eq!(found, nom_read(&format!("{HEAD}{plain}\n")).unwrap().0);
+    }
+}
+
+#[rstest]
+#[case("ObjectProperty")]
+#[case("DataProperty")]
+fn lax_annotated_characteristics(#[case] frame: &str) {
+    let doc = format!(
+        "Prefix: : <http://e.com/o#>\nOntology: <http://e.com/o>\nAnnotationProperty: n\n\
+         {frame}: p\n  Characteristics: Functional, Annotations: n \"t\" Functional\n"
+    );
+    assert!(nom_read(&doc).is_err());
+    let (ont, _) = lax_read(&doc).unwrap();
+    let mut annotations: Vec<usize> = ont
+        .into_iter()
+        .filter(|c| {
+            matches!(
+                c.component,
+                crate::model::Component::FunctionalObjectProperty(_)
+                    | crate::model::Component::FunctionalDataProperty(_)
+            )
+        })
+        .map(|c| c.ann.len())
+        .collect();
+    annotations.sort();
+    assert_eq!(annotations, [0, 1]);
+}
+
+/// Lax reading changes nothing about a document that strict mode reads.
+#[rstest]
+fn lax_same_as_strict(#[files("src/ont/owl-manchester/*.omn")] resource: PathBuf) {
+    let doc = slurp::read_all_to_string(&resource).unwrap();
+    if let Ok((strict, _)) = nom_read(&doc) {
+        assert_eq!(lax_read(&doc).unwrap().0, strict);
+    }
+}

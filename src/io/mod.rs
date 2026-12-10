@@ -141,8 +141,8 @@ pub struct ParserConfiguration<A: ForIRI, B: AsRef<Build<A>> = Build<A>> {
     pub build: B,
     /// In lax mode, parsers tolerate content that would otherwise be a
     /// parse error instead of rejecting it -- see individual readers for
-    /// exactly what this relaxes. Only the RDF and OWX readers consult
-    /// this flag; OFN and OMN ignore it.
+    /// exactly what this relaxes. The RDF, OWX, OFN and OMN readers
+    /// consult this flag.
     pub lax: bool,
     /// Maximum bytes to read from a single remote (`http`/`https`) IRI
     /// resolution, e.g. following an `owl:imports` closure. Default

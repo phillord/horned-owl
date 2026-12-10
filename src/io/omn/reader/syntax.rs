@@ -233,7 +233,7 @@ pub enum Body<'a> {
     DataRange(SynDataRange<'a>),
     Chain(Vec<Ope<'a>>),
     Keys(Vec<Ope<'a>>),
-    Chars(Vec<&'a str>),
+    Chars(AnnList<'a, &'a str>),
     Facts(AnnList<'a, Fact<'a>>),
 }
 
@@ -344,6 +344,8 @@ pub struct Syntax<'a> {
     depth: Cell<usize>,
     /// Where nesting first went deeper than [`MAX_NESTING`].
     too_deep: Cell<Option<&'a str>>,
+    /// Whether to read leniently.
+    lax: bool,
 }
 
 impl<'a> Default for Syntax<'a> {
@@ -355,6 +357,7 @@ impl<'a> Default for Syntax<'a> {
             }),
             depth: Cell::new(0),
             too_deep: Cell::new(None),
+            lax: false,
         }
     }
 }
@@ -365,9 +368,46 @@ fn starts_ci(i: &str, lit: &str) -> bool {
         && i[..lit.len()].eq_ignore_ascii_case(lit)
 }
 
+/// A prefix name standing alone, such as `ex:`, and not a keyword.
+fn lone_prefix_name(i: &str) -> Option<(&str, &str)> {
+    let (r, prefix) = pname_ns(i).ok()?;
+    let alone = r
+        .chars()
+        .next()
+        .is_none_or(|c| c.is_whitespace() || matches!(c, ',' | ')' | ']' | '}' | '>'));
+    let name = &i[..i.len() - r.len()];
+    let keyword = UNIT_KEYWORDS
+        .iter()
+        .copied()
+        .chain(CLAUSE_KEYWORDS.iter().copied())
+        .any(|k| k.eq_ignore_ascii_case(name));
+    (!prefix.is_empty() && alone && !keyword).then_some((r, prefix))
+}
+
 fn alpha_run(i: &str) -> usize {
     i.bytes().take_while(u8::is_ascii_alphabetic).count()
 }
+
+/// The keywords which can only start a clause, or an annotation.
+const CLAUSE_KEYWORDS: &[&str] = &[
+    "Annotations:",
+    "SubClassOf:",
+    "EquivalentTo:",
+    "DisjointWith:",
+    "DisjointUnionOf:",
+    "HasKey:",
+    "SubPropertyChain:",
+    "SubPropertyOf:",
+    "InverseOf:",
+    "Domain:",
+    "Range:",
+    "Characteristics:",
+    "Types:",
+    "Facts:",
+    "SameAs:",
+    "DifferentFrom:",
+    "Import:",
+];
 
 /// The unit keywords, which can only start a document element.
 pub const UNIT_KEYWORDS: &[&str] = &[
@@ -391,6 +431,14 @@ pub const UNIT_KEYWORDS: &[&str] = &[
 impl<'a> Syntax<'a> {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A parser which reads leniently if `lax`.
+    pub fn with_lax(lax: bool) -> Self {
+        Syntax {
+            lax,
+            ..Self::default()
+        }
     }
 
     /// Where parsing got furthest and what it wanted there.
@@ -480,14 +528,17 @@ impl<'a> Syntax<'a> {
 
     // -- terminals ---------------------------------------------------------
 
-    /// `FullIRI = "<" ~ RFC3987_Iri ~ ">"`
+    /// `FullIRI = "<" ~ RFC3987_Iri ~ ">"`, or in lax mode anything but
+    /// white space between the brackets.
     fn full_iri(&self, i: &'a str) -> Res<'a, &'a str> {
         let i = sp(i);
         let Some(r) = i.strip_prefix('<') else {
             return self.no(i, "IRI");
         };
         match r.find('>') {
-            Some(n) if is_iri(&r[..n]) => Some((&r[n + 1..], &r[..n])),
+            Some(n) if is_iri(&r[..n]) || (self.lax && !r[..n].contains(char::is_whitespace)) => {
+                Some((&r[n + 1..], &r[..n]))
+            }
             _ => self.no(i, "IRI"),
         }
     }
@@ -526,6 +577,17 @@ impl<'a> Syntax<'a> {
                 Iri {
                     kind: IriKind::Simple(&i[..n]),
                     text: &i[..n],
+                },
+            ));
+        }
+        if self.lax
+            && let Some((r, prefix)) = lone_prefix_name(i)
+        {
+            return Some((
+                r,
+                Iri {
+                    kind: IriKind::Abbrev(prefix, ""),
+                    text: text(r),
                 },
             ));
         }
@@ -617,6 +679,7 @@ impl<'a> Syntax<'a> {
             }
             _ => {
                 let d = Self::digits(s, e);
+                let mut exponent = false;
                 let mut end = if d > e {
                     let mut end = d;
                     if s[d..].starts_with('.') {
@@ -643,9 +706,14 @@ impl<'a> Syntax<'a> {
                     let d = Self::digits(s, x);
                     if d > x {
                         end = d;
+                        exponent = true;
                     }
                 }
-                s[end..].starts_with(['f', 'F']).then_some(end + 1)
+                if kind == 'e' {
+                    exponent.then_some(end)
+                } else {
+                    s[end..].starts_with(['f', 'F']).then_some(end + 1)
+                }
             }
         }
     }
@@ -677,6 +745,12 @@ impl<'a> Syntax<'a> {
         }
         if let Some(n) = Self::number(i, 'f') {
             return Some((&i[n..], Lit::Float(&i[..n])));
+        }
+        // Lax reading takes a number with an exponent and no `f` suffix.
+        if self.lax
+            && let Some(n) = Self::number(i, 'e')
+        {
+            return Some((&i[n..], Lit::Decimal(&i[..n])));
         }
         if let Some(n) = Self::number(i, 'd') {
             return Some((&i[n..], Lit::Decimal(&i[..n])));
@@ -1332,7 +1406,13 @@ impl<'a> Syntax<'a> {
                 (r, Body::Keys(l))
             }
             Bk::Chars => {
-                let (r, l) = self.plain_list(i, Self::characteristic)?;
+                // Only lax reading takes annotations after a comma.
+                let (r, l) = if self.lax {
+                    self.ann_list(i, Self::characteristic)?
+                } else {
+                    let (r, l) = self.plain_list(i, Self::characteristic)?;
+                    (r, AnnList(l.into_iter().map(|c| (None, c)).collect()))
+                };
                 (r, Body::Chars(l))
             }
             Bk::Facts => {

@@ -174,6 +174,7 @@ pub struct Reader<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> {
     build: B,
     mapping: PrefixMapping,
     decls: RefCell<Declarations<A>>,
+    lax: bool,
     buf: String,
     pos: usize,
     origin: Origin,
@@ -193,6 +194,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
             build: config.build,
             mapping: PrefixMapping::default(),
             decls: RefCell::new(Declarations::default()),
+            lax: config.lax,
             buf: String::new(),
             pos: 0,
             origin: Origin::default(),
@@ -314,7 +316,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                 Scan::End => (text.len(), true),
             };
             let slice = &text[start..end];
-            let syn = Syntax::new();
+            let syn = Syntax::with_lax(self.lax);
             let unit = syn.unit(slice);
             if let Some(at) = syn.too_deep() {
                 return Step::Error(
@@ -401,6 +403,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                     prefixes: &self.mapping,
                     decls: &decls,
                     unit: slice,
+                    lax: self.lax,
                 };
                 let mut out = Out(Vec::new());
                 if let Err(e) = header(&conv, &h, &mut out) {
@@ -421,6 +424,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                         prefixes: &self.mapping,
                         decls: &none,
                         unit: slice,
+                        lax: self.lax,
                     };
                     if let Ok(iri) = conv.iri(s) {
                         let mut d = self.decls.borrow_mut();
@@ -436,6 +440,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                     prefixes: &self.mapping,
                     decls: &decls,
                     unit: slice,
+                    lax: self.lax,
                 };
                 let mut out = Out(Vec::new());
                 let r = match &unit {
@@ -466,10 +471,11 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
         if !axioms.is_empty() {
             let wrapped = format!("Ontology(\n{axioms}\n)");
             let parsed: Result<(crate::ontology::set::SetOntology<A>, _), _> =
-                crate::io::ofn::reader::read(
-                    &mut std::io::Cursor::new(wrapped.into_bytes()),
-                    crate::io::ParserConfiguration::new(self.build.as_ref()),
-                );
+                crate::io::ofn::reader::read(&mut std::io::Cursor::new(wrapped.into_bytes()), {
+                    let mut config = crate::io::ParserConfiguration::new(self.build.as_ref());
+                    config.lax = self.lax;
+                    config
+                });
             match parsed {
                 Ok((block, _)) => {
                     for ac in block {
@@ -589,7 +595,7 @@ pub fn read_to_stream<A: ForIRI, B: AsRef<Build<A>>, R: BufRead>(
 // Declarations
 
 /// The `DataProperty:` and `Datatype:` subjects anywhere in `text`.
-pub(super) fn prescan<A: ForIRI>(text: &str, build: &Build<A>) -> Declarations<A> {
+pub(super) fn prescan<A: ForIRI>(text: &str, build: &Build<A>, lax: bool) -> Declarations<A> {
     let mut prefixes = PrefixMapping::default();
     let mut decls = Declarations::default();
     let mut from = 0;
@@ -604,7 +610,7 @@ pub(super) fn prescan<A: ForIRI>(text: &str, build: &Build<A>) -> Declarations<A
             },
         };
         from = at + 1;
-        let syn = Syntax::new();
+        let syn = Syntax::with_lax(lax);
         let tail = &text[at..];
         let word = tail.split(':').next().unwrap_or("").to_ascii_lowercase();
         match word.as_str() {
@@ -620,6 +626,7 @@ pub(super) fn prescan<A: ForIRI>(text: &str, build: &Build<A>) -> Declarations<A
                         prefixes: &prefixes,
                         decls: &Declarations::default(),
                         unit: tail,
+                        lax,
                     };
                     if let Ok(iri) = conv.iri(&iri) {
                         match kind {

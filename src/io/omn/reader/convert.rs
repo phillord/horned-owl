@@ -46,6 +46,8 @@ pub struct Conv<'c, 'a, A: ForIRI> {
     /// The text of the unit being converted, which locates errors that have
     /// no better position.
     pub unit: &'a str,
+    /// Whether to read leniently.
+    pub lax: bool,
 }
 
 type AnnItem<A, T> = (AnnotationSet<A>, T);
@@ -115,7 +117,11 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
         };
         match self.prefixes.expand_curie(&curie) {
             Ok(s) => Ok(self.build.iri(s)),
+            // Lax reading takes an undeclared `dc:` to be Dublin Core.
             Err(curie::ExpansionError::Invalid) => match x.kind {
+                IriKind::Abbrev("dc", local) if self.lax => Ok(self
+                    .build
+                    .iri(format!("http://purl.org/dc/elements/1.1/{local}"))),
                 IriKind::Abbrev(prefix, local) if predefined(prefix).is_some() => Ok(self
                     .build
                     .iri(format!("{}{local}", predefined(prefix).unwrap_or_default()))),
@@ -879,9 +885,9 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
                     let Body::Chars(chars) = &clause.body else {
                         unreachable!("characteristics")
                     };
-                    let empty = AnnotationSet::new();
-                    for (i, ch) in chars.iter().enumerate() {
-                        let item_ann = if i == 0 { &ann } else { &empty };
+                    for (i, (own, ch)) in chars.0.iter().enumerate() {
+                        let own = self.ann_set(own)?;
+                        let item_ann = if i == 0 { &ann } else { &own };
                         self.object_characteristic(ch, &subject_ope, item_ann, out)?;
                     }
                 }
@@ -1001,9 +1007,9 @@ impl<'c, 'a, A: ForIRI> Conv<'c, 'a, A> {
                     let Body::Chars(chars) = &clause.body else {
                         unreachable!("characteristics")
                     };
-                    let empty = AnnotationSet::new();
-                    for (i, ch) in chars.iter().enumerate() {
-                        let item_ann = if i == 0 { &ann } else { &empty };
+                    for (i, (own, ch)) in chars.0.iter().enumerate() {
+                        let own = self.ann_set(own)?;
+                        let item_ann = if i == 0 { &ann } else { &own };
                         if ch.eq_ignore_ascii_case("functional") {
                             out.insert(AnnotatedComponent {
                                 component: Component::FunctionalDataProperty(

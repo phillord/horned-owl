@@ -82,7 +82,7 @@ fn read_declared<
     let mut doc = String::new();
     crate::io::skip_bom(&mut bufread)?;
     bufread.read_to_string(&mut doc)?;
-    let own = stream::prescan(&doc, config.build.as_ref());
+    let own = stream::prescan(&doc, config.build.as_ref(), config.lax);
     decls.data_props.extend(own.data_props);
     decls.datatypes.extend(own.datatypes);
     let mut reader = Reader::new(std::io::empty(), config)
@@ -132,6 +132,7 @@ pub fn parse_class_expression<A: ForIRI>(
         prefixes: pm,
         decls: &decls,
         unit: s,
+        lax: false,
     };
     conv.description(&desc)
         .map_err(|e| e.into_horned(s, Origin::default()))
