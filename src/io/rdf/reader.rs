@@ -744,6 +744,9 @@ impl<A: ForIRI> KindEvidenceIndex<A> {
     }
 }
 
+/// The OWL 1 name for the class of data ranges.
+const OWL1_DATA_RANGE: &str = "http://www.w3.org/2002/07/owl#DataRange";
+
 /// An ontology parser which takes a set of RDF triples and turns them
 /// into an RDFOntology.
 #[derive(Debug)]
@@ -1200,6 +1203,55 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         }
     }
 
+    /// Remove or rewrite the type triples of a blank node which add nothing
+    /// to the structure it stands for, so that the structure is matched.
+    fn bnode_types(&mut self) {
+        let a = Term::RDF(VRDF::Type);
+        let datatype = Term::RDFS(VRDFS::Datatype);
+        let literal: Term<A> = Term::Iri(self.config.build.as_ref().iri(OWL2Datatype::Literal));
+        self.bnode.retain(|_, v| {
+            let typed =
+                |v: &VPosTriple<A>, ty: &Term<A>| v.iter().any(|t| t[1] == a && t[2] == *ty);
+            let restriction = typed(v, &Term::OWL(VOWL::Restriction));
+            let class = restriction || typed(v, &Term::OWL(VOWL::Class));
+
+            // Table 5, and the declaration of a blank node, which is
+            // an anonymous individual and so has none
+            v.0.retain(|[_, p, o]| {
+                let redundant = match o {
+                    Term::RDFS(VRDFS::Class) => class,
+                    Term::OWL(VOWL::Class) => restriction,
+                    Term::OWL(VOWL::NamedIndividual) => true,
+                    _ => false,
+                };
+                !(*p == a && redundant)
+            });
+
+            // Table 6 and Table 14: OWL 1 writes data ranges as owl:DataRange
+            let data_range = |t: &[Term<A>; 3]| {
+                t[1] == a && matches!(&t[2], Term::Iri(i) if i.as_ref() == OWL1_DATA_RANGE)
+            };
+            if let Some(i) = v.iter().position(data_range) {
+                v.0[i][2] = datatype.clone();
+                // An empty enumeration is the empty data range
+                for t in v.0.iter_mut() {
+                    if t[1] == Term::OWL(VOWL::OneOf) && Self::is_nil(&t[2]) {
+                        t[1] = Term::OWL(VOWL::DatatypeComplementOf);
+                        t[2] = literal.clone();
+                    }
+                }
+                v.0.sort();
+                v.0.dedup();
+            }
+
+            !v.is_empty()
+        });
+    }
+
+    fn is_nil(t: &Term<A>) -> bool {
+        matches!(t, Term::Iri(i) if **i == **VRDF::Nil)
+    }
+
     /// Table 5 and Table 6 (OWL 2 Mapping to RDF Graphs S3.1.2),
     /// backward compatibility with OWL 1 DL, applied in the order the
     /// spec prescribes -- Table 5 first, then Table 6.
@@ -1234,6 +1286,28 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 t.triple(),
                 [Term::Iri(s), Term::RDF(VRDF::Type), Term::RDF(VRDF::Property)]
                     if has_owl_property_type.contains(s)
+            )
+        });
+
+        // Table 5 also: a redundant `x rdf:type rdfs:Class` triple.
+        let has_owl_class_type: HashSet<_> = self
+            .simple
+            .iter()
+            .filter_map(|t| match t.triple() {
+                [
+                    Term::Iri(s),
+                    Term::RDF(VRDF::Type),
+                    Term::OWL(VOWL::Class | VOWL::Restriction) | Term::RDFS(VRDFS::Datatype),
+                ] => Some(s.clone()),
+                _ => None,
+            })
+            .collect();
+
+        self.simple.retain(|t| {
+            !matches!(
+                t.triple(),
+                [Term::Iri(s), Term::RDF(VRDF::Type), Term::RDFS(VRDFS::Class)]
+                    if has_owl_class_type.contains(s)
             )
         });
 
@@ -2474,6 +2548,27 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                 ] => Ok(self
                     .retrieve_to_ni_seq(bnodeid)
                     .map(ClassExpression::ObjectOneOf)),
+                // Untyped, as OWL API reads it. A list of literals would
+                // be a data range, so is left.
+                [[_, Term::OWL(VOWL::OneOf), Term::BNode(bnodeid)]]
+                    if self
+                        .bnode_seq
+                        .get(bnodeid)
+                        .is_some_and(|s| !s.iter().any(|t| matches!(t, Term::Literal(_)))) =>
+                {
+                    Ok(self
+                        .retrieve_to_ni_seq(bnodeid)
+                        .map(ClassExpression::ObjectOneOf))
+                }
+                // OWL 1 allows these to be empty
+                [
+                    [_, Term::OWL(op @ (VOWL::IntersectionOf | VOWL::UnionOf | VOWL::OneOf)), list],
+                    [_, Term::RDF(VRDF::Type), Term::OWL(VOWL::Class)],
+                ] if Self::is_nil(list) => Ok(match op {
+                    VOWL::IntersectionOf => Some(ClassExpression::ObjectIntersectionOf(vec![])),
+                    VOWL::UnionOf => Some(ClassExpression::ObjectUnionOf(vec![])),
+                    _ => Some(ClassExpression::ObjectOneOf(vec![])),
+                }),
                 [
                     [_, Term::OWL(VOWL::HasSelf), _], //:
                     [_, Term::OWL(VOWL::OnProperty), pr],
@@ -3434,6 +3529,15 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
                                 (VOWL::OneOf, Term::BNode(id)) => {
                                     ClassExpression::ObjectOneOf(self.retrieve_to_ni_seq(id)?)
                                 }
+                                (VOWL::UnionOf, nil) if Self::is_nil(nil) => {
+                                    ClassExpression::ObjectUnionOf(vec![])
+                                }
+                                (VOWL::IntersectionOf, nil) if Self::is_nil(nil) => {
+                                    ClassExpression::ObjectIntersectionOf(vec![])
+                                }
+                                (VOWL::OneOf, nil) if Self::is_nil(nil) => {
+                                    ClassExpression::ObjectOneOf(vec![])
+                                }
                                 (VOWL::ComplementOf, c) => ClassExpression::ObjectComplementOf(
                                     Box::new(self.retrieve_to_ce(c)?),
                                 ),
@@ -3901,6 +4005,7 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             }
             OntologyParserState::Imports => {
                 self.backward_compat();
+                self.bnode_types();
 
                 // for t in bnode.values() {
                 //     match t.as_slice()[0] {
@@ -6065,5 +6170,155 @@ o:C rdf:type owl:Class .
             .collect();
         literals.sort();
         assert_eq!(literals, crate::model::plain_literal_fixture());
+    }
+
+    /// Read the Turtle `body` strictly; its logical components, sorted, and
+    /// whether the parse was complete. OWL 2 and OWL 1 forms which OWL API
+    /// reads but bubo does not write.
+    fn read_lenient_form(body: &str) -> (Vec<Component<RcStr>>, IncompleteParse<RcStr>) {
+        let ttl = format!(
+            r#"@prefix : <http://example.org/l#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+<http://example.org/l> a owl:Ontology .
+{body}"#
+        );
+        let (ont, incomplete) = read_ttl_incomplete(&ttl, false).unwrap();
+        let ont: SetOntology<_> = ont.into();
+        let mut components: Vec<_> = ont
+            .into_iter()
+            .map(|ac| ac.component)
+            .filter(|c| {
+                !matches!(c, Component::OntologyID(_)) && !format!("{c:?}").starts_with("Declare")
+            })
+            .collect();
+        components.sort();
+        (components, incomplete)
+    }
+
+    fn lenient_iri(build: &Build<RcStr>, name: &str) -> IRI<RcStr> {
+        build.iri(format!("http://example.org/l#{name}"))
+    }
+
+    /// owl2-rl-anonymous-individual
+    #[test]
+    fn blank_node_named_individual_is_anonymous() {
+        let (components, incomplete) = read_lenient_form(
+            r#":p a owl:ObjectProperty . :i a owl:NamedIndividual .
+_:x a owl:NamedIndividual ; :p :i .
+[] a owl:NamedIndividual ."#,
+        );
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        assert!(
+            matches!(
+                components.as_slice(),
+                [Component::ObjectPropertyAssertion(a)]
+                    if matches!(a.from, Individual::Anonymous(_))
+            ),
+            "{components:?}"
+        );
+    }
+
+    /// owl2-rl-valid-oneof
+    #[test]
+    fn untyped_enumeration_of_individuals() {
+        let (components, incomplete) = read_lenient_form(
+            r#":C a owl:Class . :x a owl:NamedIndividual .
+[] rdfs:subClassOf :C ; owl:oneOf ( :x ) ."#,
+        );
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let b = Build::new_rc();
+        let expected: Component<RcStr> = SubClassOf {
+            sub: ClassExpression::ObjectOneOf(vec![NamedIndividual(lenient_iri(&b, "x")).into()]),
+            sup: b.class(lenient_iri(&b, "C")).into(),
+        }
+        .into();
+        assert_eq!(components, [expected]);
+    }
+
+    /// A list of literals would be a data range, and an empty list does not
+    /// say which it is.
+    #[rstest]
+    fn untyped_enumeration_otherwise_is_unparsed(#[values("( 1 )", "rdf:nil")] list: &str) {
+        let (_, incomplete) = read_lenient_form(&format!(
+            ":C a owl:Class . [] rdfs:subClassOf :C ; owl:oneOf {list} ."
+        ));
+        assert!(!incomplete.is_complete());
+    }
+
+    /// WebOnt Restriction-005, TransitiveProperty-002, Class-005 and OWL 2
+    /// Mapping to RDF Graphs, Table 5
+    #[rstest]
+    fn redundant_class_types(
+        #[values(
+            ":D rdfs:subClassOf [ a owl:Restriction, rdfs:Class ; owl:onProperty :p ; owl:someValuesFrom :C ] .",
+            ":D rdfs:subClassOf [ a owl:Restriction, owl:Class ; owl:onProperty :p ; owl:someValuesFrom :C ] .",
+            ":D rdfs:subClassOf [ a owl:Class, rdfs:Class ; owl:unionOf ( :C ) ] .",
+            ":D a rdfs:Class ; rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :p ; owl:someValuesFrom :C ] ."
+        )]
+        body: &str,
+    ) {
+        let (components, incomplete) = read_lenient_form(&format!(
+            ":C a owl:Class . :D a owl:Class . :p a owl:ObjectProperty . {body}"
+        ));
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        assert!(
+            matches!(components.as_slice(), [Component::SubClassOf(_)]),
+            "{components:?}"
+        );
+    }
+
+    /// WebOnt oneOf-004
+    #[test]
+    fn owl1_data_range() {
+        let (components, incomplete) = read_lenient_form(
+            r#":d a owl:DatatypeProperty ; rdfs:range [ a owl:DataRange ; owl:oneOf ( 1 ) ] .
+:e a owl:DatatypeProperty ; rdfs:range [ a owl:DataRange ; owl:oneOf rdf:nil ] ."#,
+        );
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let ranges: Vec<_> = components
+            .iter()
+            .filter_map(|c| match c {
+                Component::DataPropertyRange(r) => Some(&r.dr),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            matches!(
+                ranges.as_slice(),
+                [DataRange::DataOneOf(l), DataRange::DataComplementOf(_)] if l.len() == 1
+            ),
+            "{components:?}"
+        );
+    }
+
+    #[test]
+    fn owl1_empty_connectives() {
+        let (components, incomplete) = read_lenient_form(
+            r#":A a owl:Class ; owl:intersectionOf rdf:nil .
+:B a owl:Class ; owl:unionOf rdf:nil .
+:C a owl:Class ; owl:oneOf rdf:nil .
+:D a owl:Class ; rdfs:subClassOf [ a owl:Class ; owl:intersectionOf rdf:nil ] ."#,
+        );
+        assert!(incomplete.is_complete(), "{incomplete:?}");
+        let b = Build::new_rc();
+        let class = |n| ClassExpression::from(b.class(lenient_iri(&b, n)));
+        let mut expected: Vec<Component<RcStr>> = vec![
+            EquivalentClasses(vec![
+                class("A"),
+                ClassExpression::ObjectIntersectionOf(vec![]),
+            ])
+            .into(),
+            EquivalentClasses(vec![class("B"), ClassExpression::ObjectUnionOf(vec![])]).into(),
+            EquivalentClasses(vec![class("C"), ClassExpression::ObjectOneOf(vec![])]).into(),
+            SubClassOf {
+                sub: class("D"),
+                sup: ClassExpression::ObjectIntersectionOf(vec![]),
+            }
+            .into(),
+        ];
+        expected.sort();
+        assert_eq!(components, expected);
     }
 }
