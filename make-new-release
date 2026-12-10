@@ -5,10 +5,11 @@
 # before adding --execute.
 #
 # Releases horned-owl, horned-bin, horned-macro and horned-profile, which
-# share a version.  horned-pest, horned-oml, horned-pretty-rdf and
-# horned-catalog have their own versions, and are named too, so that their
-# changes go out in the same run, in dependency order.  Releasing one of the
-# last two on its own would also bump and publish the crates that depend on
+# share a version.  horned-pest, horned-oml, horned-structural,
+# horned-pretty-rdf and horned-catalog have their own versions, and are named
+# too, so that their changes go out in the same run, in dependency order.
+# horned-reasoner and horned-reasoner-bin are not released: they have git
+# dependencies.  Releasing one of the last two on its own would also bump and publish the crates that depend on
 # it.  Check in the dry run that a crate with no changes is left out.
 #
 # Run from a worktree:
@@ -55,7 +56,7 @@ cargo smart-release \
     --auto-publish-of-stable-crates \
     "${EXECUTE[@]}" \
     horned-owl horned-pest horned-oml horned-bin horned-macro horned-profile \
-    horned-pretty-rdf horned-catalog
+    horned-structural horned-pretty-rdf horned-catalog
 
 # Afterwards: check crates.io really has them (`cargo search horned-owl` --
 # the exit code is not proof, 2.0.0 sat unpublished for a week), fast-forward
