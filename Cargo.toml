@@ -34,8 +34,8 @@ tempfile = "3"
 thin-vec = "0.2.21"
 
 [workspace]
-members=["horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold"]
-default-members=[".", "horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold"]
+members=["horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner"]
+default-members=[".", "horned-bin", "horned-pretty-rdf", "horned-catalog", "horned-macro", "horned-profile", "horned-oml", "horned-corpus", "horned-pest", "horned-structural", "horned-structural/gold", "horned-reasoner"]
 
 [workspace.dependencies]
 indexmap="1.0.2"
@@ -49,6 +49,23 @@ horned-oml={path="./horned-oml", version="0.2.0"}
 horned-pest={path="./horned-pest", version="0.2.0"}
 oxrdf="0.3.0"
 oxrdfio="0.2.0"
+# horned-reasoner makes each optional. These are pinned to revisions until
+# releases use horned-owl 7.0.
+horned-structural={path="./horned-structural", version="0.1.0"}
+pellet-rs={git="https://github.com/phillord/pellet-rs", rev="1cd78419896b7a2f16097dee8a0b78805e397586"}
+rustdl={git="https://github.com/MaastrichtU-IDS/rustdl", rev="049f60f2e17906f6532d2a0e48c86c14bdd739c6"}
+whelk={git="https://github.com/phillord/whelk-rs", rev="746295c7cc5b178f7ad34fd5f1ab602942f6ca0b"}
+
+# Build the reasoners against this workspace, so that there is one set of
+# horned-owl types.
+[patch."https://github.com/phillord/horned-owl"]
+horned-owl={path="."}
+horned-catalog={path="./horned-catalog"}
+
+[patch.crates-io]
+horned-owl={path="."}
+horned-catalog={path="./horned-catalog"}
+horned-profile={path="./horned-profile"}
 
 [features]
 default = ["remote"]

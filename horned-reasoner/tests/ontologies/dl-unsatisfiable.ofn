@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/dl-unsatisfiable>
+SubClassOf(:Confused ObjectIntersectionOf(ObjectSomeValuesFrom(:likes :Tea) ObjectAllValuesFrom(:likes ObjectComplementOf(:Tea))))
+SubClassOf(:Overbooked ObjectIntersectionOf(ObjectMinCardinality(3 :holds :Seat) ObjectMaxCardinality(2 :holds :Seat)))
+DisjointUnion(:Number :Odd :Even)
+SubClassOf(:Neither ObjectIntersectionOf(:Number ObjectComplementOf(:Odd) ObjectComplementOf(:Even)))
+SubClassOf(:Pair ObjectExactCardinality(2 :member))
+SubClassOf(:Trio ObjectIntersectionOf(:Pair ObjectMinCardinality(3 :member)))
+)

@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/el-inconsistent>
+DisjointClasses(:Cat :Dog)
+SubClassOf(:Puppy :Dog)
+ClassAssertion(:Cat :rex)
+ClassAssertion(:Puppy :rex)
+)

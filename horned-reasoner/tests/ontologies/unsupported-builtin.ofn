@@ -1,0 +1,9 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/unsupported-builtin>
+SubClassOf(:A :B)
+ClassAssertion(:A :a)
+DataPropertyAssertion(:p :a "1"^^xsd:integer)
+DLSafeRule(Body(ClassAtom(:A Variable(:x)) BuiltInAtom(<urn:example:mystery> "1"^^xsd:integer)) Head(ClassAtom(:Mystery Variable(:x))))
+)

@@ -1,0 +1,11 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/el-properties>
+Declaration(ObjectProperty(:t))
+SubObjectPropertyOf(:p :q)
+SubObjectPropertyOf(:q :r)
+EquivalentObjectProperties(:r :s)
+SubDataPropertyOf(:d :e)
+EquivalentDataProperties(:e :f)
+)

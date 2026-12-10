@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/el-unsatisfiable>
+DisjointClasses(:Plant :Animal)
+SubClassOf(:Triffid :Plant)
+SubClassOf(:Triffid :Animal)
+SubClassOf(:Sapling :Triffid)
+SubClassOf(:TriffidFarm ObjectSomeValuesFrom(:grows :Triffid))
+SubClassOf(:Rose :Plant)
+SubClassOf(:Garden ObjectSomeValuesFrom(:grows :Rose))
+EquivalentClasses(:PlantFarm ObjectSomeValuesFrom(:grows :Plant))
+)

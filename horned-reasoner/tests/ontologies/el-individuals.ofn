@@ -1,0 +1,13 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/el-individuals>
+SubObjectPropertyOf(:hasChild :hasDescendant)
+TransitiveObjectProperty(:hasDescendant)
+ObjectPropertyDomain(:hasChild :Person)
+EquivalentClasses(:Parent ObjectSomeValuesFrom(:hasChild :Person))
+EquivalentClasses(:Grandparent ObjectSomeValuesFrom(:hasChild :Parent))
+ObjectPropertyAssertion(:hasChild :alice :bob)
+ObjectPropertyAssertion(:hasChild :bob :carol)
+ClassAssertion(:Person :carol)
+)

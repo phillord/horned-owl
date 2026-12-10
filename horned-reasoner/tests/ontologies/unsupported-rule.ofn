@@ -1,0 +1,8 @@
+Prefix(:=<http://example.org/hr#>)
+Prefix(owl:=<http://www.w3.org/2002/07/owl#>)
+Prefix(xsd:=<http://www.w3.org/2001/XMLSchema#>)
+Ontology(<http://example.org/hr/unsupported-rule>
+Declaration(Class(:B))
+ClassAssertion(:A :a)
+DLSafeRule(Body(ClassAtom(:A Variable(:x)) SameIndividualAtom(Variable(:x) Variable(:y))) Head(ClassAtom(:B Variable(:y))))
+)

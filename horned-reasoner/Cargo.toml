@@ -1,0 +1,31 @@
+[package]
+name = "horned-reasoner"
+version = "0.1.0"
+authors = ["Phillip Lord"]
+description = "A common interface to OWL reasoners for horned-owl"
+repository = "https://github.com/phillord/horned-owl"
+edition = "2024"
+rust-version = "1.89"
+license = "LGPL-3.0"
+publish = false
+
+[dependencies]
+horned-owl = { path = "../", default-features = false }
+horned-profile = { workspace = true }
+horned-structural = { workspace = true, optional = true }
+pellet-rs = { workspace = true, optional = true }
+rustdl = { workspace = true, optional = true }
+thiserror = "1.0"
+whelk = { workspace = true, optional = true }
+
+[features]
+# rustdl and whelk are off until their horned-owl 7.0 releases exist.
+# pellet is never a default: it is AGPL-3.0.
+default = ["structural"]
+rustdl = ["dep:rustdl"]
+whelk = ["dep:whelk"]
+# Sound but far from complete: only the stated hierarchies.
+structural = ["dep:horned-structural"]
+# pellet-rs is AGPL-3.0: any binary built with this feature is AGPL-3.0.
+# Never add it to the default features.
+pellet = ["dep:pellet-rs"]
