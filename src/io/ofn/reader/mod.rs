@@ -34,7 +34,7 @@ pub mod probe {
 
     /// Whether `s` is entirely one prefixed name.
     pub fn prefixed_name_matches(s: &str) -> bool {
-        super::lex::raw_iri(s).is_ok_and(|(rest, raw)| {
+        super::lex::raw_iri(s, false).is_ok_and(|(rest, raw)| {
             rest.is_empty() && matches!(raw, super::lex::RawIri::Prefixed(..))
         })
     }
@@ -58,6 +58,8 @@ pub(super) struct Ctx<'c, A: ForIRI> {
     pub(super) mapping: &'c PrefixMapping,
     /// How deep the expression being read is nested.
     pub(super) depth: Cell<usize>,
+    /// Whether to read leniently, see [`ParserConfiguration::lax`].
+    pub(super) lax: bool,
 }
 
 /// Read an ontology in OWL Functional Syntax by draining a [`Reader`].
@@ -95,7 +97,7 @@ pub fn read_in_memory<
     crate::io::skip_bom(bufread)?;
     bufread.read_to_string(&mut doc)?;
     let doc = doc.trim();
-    document(config.build.as_ref(), doc).map_err(|e| match e {
+    document(config.build.as_ref(), config.lax, doc).map_err(|e| match e {
         Err::Error(e) | Err::Failure(e) => e.into_horned(doc, error::Origin::default()),
         Err::Incomplete(_) => HornedError::invalid("incomplete input"),
     })
@@ -180,7 +182,11 @@ fn list<'a, T>(
 // ---------------------------------------------------------------------------
 // Document
 
-fn document<'a, A, O>(build: &Build<A>, doc: &'a str) -> Result<(O, PrefixMapping), Err<PErr<'a>>>
+fn document<'a, A, O>(
+    build: &Build<A>,
+    lax: bool,
+    doc: &'a str,
+) -> Result<(O, PrefixMapping), Err<PErr<'a>>>
 where
     A: ForIRI,
     O: MutableOntology<A> + Ontology<A> + Default,
@@ -189,8 +195,13 @@ where
     let mut i = doc;
     while peek_kw(i) == Some("Prefix") {
         let at = sp(i);
-        let (r, (name, iri)) = prefix_decl(i)?;
-        prefixes.add_prefix(name, iri).map_err(|_| {
+        let (r, (name, iri)) = prefix_decl(i, lax)?;
+        let iri = if lax {
+            resolve(&prefixes, iri)
+        } else {
+            iri.to_string()
+        };
+        prefixes.add_prefix(name, &iri).map_err(|_| {
             Err::Failure(PErr::semantic(
                 at,
                 r.len().abs_diff(at.len()),
@@ -204,6 +215,7 @@ where
         build,
         mapping: &prefixes,
         depth: Cell::new(0),
+        lax,
     };
     let (r, ontology) = fatal(ontology(&ctx, i))?;
     let r = sp(r);
@@ -214,11 +226,12 @@ where
 }
 
 /// `Prefix(name:=<iri>)`, returning the name and the IRI.
-pub(super) fn prefix_decl(i: &str) -> R<'_, (&str, &str)> {
+pub(super) fn prefix_decl(i: &str, lax: bool) -> R<'_, (&str, &str)> {
     let (r, kw) = keyword(i)?;
     let (r, p) = within(kw, fatal(pname_ns(r)))?;
     let (r, _) = within(kw, fatal(equals(r)))?;
-    let (r, iri) = within(kw, fatal(full_iri(r)))?;
+    let full = if lax { any_full_iri } else { full_iri };
+    let (r, iri) = within(kw, fatal(full(r)))?;
     let (r, _) = within(kw, fatal(rparen(r)))?;
     Ok((r, (p, iri)))
 }
@@ -289,8 +302,9 @@ where
 
 pub(super) fn iri<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, IRI<A>> {
     let start = sp(i);
-    let (r, raw) = raw_iri(i)?;
+    let (r, raw) = raw_iri(i, c.lax)?;
     match raw {
+        RawIri::Full(s) if c.lax => Ok((r, c.build.iri(resolve(c.mapping, s)))),
         RawIri::Full(s) => Ok((r, c.build.iri(s))),
         RawIri::Prefixed(prefix, local, whole) => {
             match c.mapping.expand_curie(&Curie::new(Some(prefix), local)) {
@@ -311,6 +325,17 @@ pub(super) fn iri<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, IRI<A>> {
             }
         }
     }
+}
+
+/// The IRI that the text of a full IRI names in lax reading: one without a
+/// scheme follows the default prefix, where one is declared.
+pub(super) fn resolve(mapping: &PrefixMapping, iri: &str) -> String {
+    if has_scheme(iri) {
+        return iri.to_string();
+    }
+    mapping
+        .expand_curie(&Curie::new(Some(""), iri))
+        .unwrap_or_else(|_| iri.to_string())
 }
 
 /// The namespace of a prefix that the OWL 2 Structural Specification
@@ -346,12 +371,22 @@ fn annotation_property<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Annot
 }
 
 fn anonymous<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, AnonymousIndividual<A>> {
+    if c.lax
+        && let Some((r, id)) = bare_node_id(i)
+    {
+        return Ok((r, c.build.anon(id)));
+    }
     let (r, s) = blank_node(i)?;
     Ok((r, c.build.anon(&s["_:".len()..])))
 }
 
+/// Is an anonymous individual next?
+fn at_anonymous<A: ForIRI>(c: &Ctx<'_, A>, i: &str) -> bool {
+    at_blank_node(i) || (c.lax && bare_node_id(i).is_some())
+}
+
 fn individual<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Individual<A>> {
-    if at_blank_node(i) {
+    if at_anonymous(c, i) {
         anonymous(c, i).map(|(r, x)| (r, Individual::Anonymous(x)))
     } else {
         iri(c, i).map(|(r, x)| (r, Individual::Named(NamedIndividual(x))))
@@ -412,7 +447,7 @@ fn annotation_body<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Annotatio
 }
 
 fn annotation_value<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, AnnotationValue<A>> {
-    if at_blank_node(i) {
+    if at_anonymous(c, i) {
         anonymous(c, i).map(|(r, x)| (r, AnnotationValue::AnonymousIndividual(x)))
     } else if sp(i).starts_with('"') {
         literal(c, i).map(|(r, x)| (r, AnnotationValue::Literal(x)))
@@ -422,7 +457,7 @@ fn annotation_value<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, Annotati
 }
 
 fn annotation_subject<'a, A: ForIRI>(c: &Ctx<'_, A>, i: &'a str) -> R<'a, AnnotationSubject<A>> {
-    if at_blank_node(i) {
+    if at_anonymous(c, i) {
         anonymous(c, i).map(|(r, x)| (r, AnnotationSubject::AnonymousIndividual(x)))
     } else {
         iri(c, i).map(|(r, x)| (r, AnnotationSubject::IRI(x)))

@@ -21,7 +21,7 @@ use crate::model::*;
 
 use super::error::{Origin, PErr};
 use super::lex::{PResult, peek_kw, sp};
-use super::{Ctx, axiom, import, iri, ontology_annotation, prefix_decl};
+use super::{Ctx, axiom, import, iri, ontology_annotation, prefix_decl, resolve};
 
 const MIN_CHUNK: usize = 64 * 1024;
 
@@ -201,6 +201,7 @@ pub struct Reader<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> {
     input: R,
     build: B,
     mapping: PrefixMapping,
+    lax: bool,
     /// Text read but not yet discarded, always valid UTF-8.
     buf: String,
     /// Start of the unparsed text in `buf`.
@@ -224,6 +225,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
             input: bufread,
             build: config.build,
             mapping: PrefixMapping::default(),
+            lax: config.lax,
             buf: String::new(),
             pos: 0,
             origin: Origin::default(),
@@ -333,6 +335,7 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
             build: self.build.as_ref(),
             mapping: &self.mapping,
             depth: std::cell::Cell::new(0),
+            lax: self.lax,
         };
         match f(&ctx, &self.buf[self.pos..end]) {
             Ok((rest, v)) if sp(rest).is_empty() => Ok(v),
@@ -380,7 +383,11 @@ impl<A: ForIRI, R: BufRead, B: AsRef<Build<A>>> Reader<A, R, B> {
                             self.phase = Phase::Header;
                         }
                         Kind::Keyword if peek_kw(&self.buf[f.start..f.end]) == Some("Prefix") => {
-                            let (name, iri) = match prefix_decl(&self.buf[f.start..f.end]) {
+                            let decl = &self.buf[f.start..f.end];
+                            let (name, iri) = match prefix_decl(decl, self.lax) {
+                                Ok((_, (n, i))) if self.lax => {
+                                    (n.to_string(), resolve(&self.mapping, i))
+                                }
                                 Ok((_, (n, i))) => (n.to_string(), i.to_string()),
                                 Err(e) => return Err(self.error(e)),
                             };

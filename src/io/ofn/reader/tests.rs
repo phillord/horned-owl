@@ -322,3 +322,75 @@ DataPropertyAssertion(:p :i "x"^^rdf:PlainLiteral)
     literals.sort();
     assert_eq!(literals, crate::model::plain_literal_fixture());
 }
+
+fn lax_read(
+    doc: &str,
+) -> Result<(SetOntology<RcStr>, curie::PrefixMapping), crate::error::HornedError> {
+    let build = crate::model::Build::new_rc();
+    let mut config = crate::io::ParserConfiguration::new(&build);
+    config.lax = true;
+    super::read(&mut doc.as_bytes(), config)
+}
+
+/// `doc` is an error in strict mode, and in lax mode declares the classes
+/// `iris`.
+#[rstest]
+// ROBOT writes slashes, colons and percent signs in local names
+#[case("Ontology(Declaration(Class(:a/b)))", &["http://e.com/o#a/b"])]
+#[case("Ontology(Declaration(Class(:c:d%20)))", &["http://e.com/o#c:d%20"])]
+#[case("Ontology(Declaration(Class(<rel>)) Declaration(Class(<>)))",
+       &["http://e.com/o#rel", "http://e.com/o#"])]
+#[case("Ontology(Declaration(Class(<http://e.com/{x}>)))", &["http://e.com/{x}"])]
+fn lax_iris(#[case] body: &str, #[case] iris: &[&str]) {
+    let doc = format!("Prefix(:=<http://e.com/o#>)\n{body}");
+    assert!(nom_read(&doc).is_err(), "strict accepts {doc}");
+
+    let (ont, _) = lax_read(&doc).unwrap();
+    let mut found: Vec<String> = ont
+        .into_iter()
+        .filter_map(|c| match c.component {
+            crate::model::Component::DeclareClass(d) => Some(d.0.0.to_string()),
+            _ => None,
+        })
+        .collect();
+    found.sort();
+    let mut iris: Vec<_> = iris.to_vec();
+    iris.sort();
+    assert_eq!(found, iris);
+}
+
+#[test]
+fn lax_relative_prefix_follows_the_default_prefix() {
+    let doc = "Prefix(:=<http://e.com/o#>) Prefix(ex:=<rel/>) Ontology()";
+    assert!(nom_read(doc).is_err());
+    let (_, prefixes) = lax_read(doc).unwrap();
+    assert_eq!(
+        prefixes.expand_curie_string("ex:A").unwrap(),
+        "http://e.com/o#rel/A"
+    );
+}
+
+/// OWL API writes an anonymous individual as a bare node id.
+#[test]
+fn lax_bare_node_id() {
+    let doc = "Prefix(:=<http://e.com/o#>) Ontology(
+        ClassAssertion(:C anon000001)
+        AnnotationAssertion(:p anon000001 anon000002)
+        ClassAssertion(ObjectComplementOf (:C) :i))";
+    assert!(nom_read(doc).is_err());
+    let (ont, _) = lax_read(doc).unwrap();
+    let canonical = "Prefix(:=<http://e.com/o#>) Ontology(
+        ClassAssertion(:C _:anon000001)
+        AnnotationAssertion(:p _:anon000001 _:anon000002)
+        ClassAssertion(ObjectComplementOf(:C) :i))";
+    assert_eq!(ont, nom_read(canonical).unwrap().0);
+}
+
+/// Lax reading changes nothing about a document that strict mode reads.
+#[rstest]
+fn lax_same_as_strict(#[files("src/ont/owl-functional/*.ofn")] resource: PathBuf) {
+    let doc = slurp::read_all_to_string(&resource).unwrap();
+    if let Ok((strict, _)) = nom_read(&doc) {
+        assert_eq!(lax_read(&doc).unwrap().0, strict);
+    }
+}

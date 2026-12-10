@@ -203,18 +203,75 @@ pub fn full_iri(i: &str) -> PResult<'_, &str> {
     }
 }
 
+/// `<...>`, returning whatever is between the brackets, for lax reading.
+pub fn any_full_iri(i: &str) -> PResult<'_, &str> {
+    let i = sp(i);
+    let Some(r) = i.strip_prefix('<') else {
+        return err(i, "IRI");
+    };
+    match r.split_once('>') {
+        Some((iri, rest)) => Ok((rest, iri)),
+        None => err(r, "`>`"),
+    }
+}
+
+/// Does `iri` start with a scheme, so that lax reading takes it as it stands?
+pub fn has_scheme(iri: &str) -> bool {
+    iri.split_once(':').is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    })
+}
+
+/// Can `c` be part of an abbreviated IRI or node id in lax reading?
+fn lax_token_char(c: char) -> bool {
+    !c.is_whitespace() && !matches!(c, '=' | '"' | '(' | ')' | '<' | '>' | '@' | '^' | '#')
+}
+
+/// A prefixed name whose local part is every character up to the end of the
+/// token, such as the `:a/b` that ROBOT writes.
+fn lax_pname(i: &str) -> PResult<'_, (&str, &str, &str)> {
+    let start = sp(i);
+    let (r, prefix) = pname_ns(i)?;
+    let n = r.find(|c| !lax_token_char(c)).unwrap_or(r.len());
+    if n == 0 || r[..n].ends_with(':') {
+        return err(r, "local name");
+    }
+    Ok((
+        &r[n..],
+        (prefix, &r[..n], &start[..start.len() - r.len() + n]),
+    ))
+}
+
+/// A bare node id, such as the `anon000001` that OWL API writes for an
+/// anonymous individual, for lax reading.
+pub fn bare_node_id(i: &str) -> Option<(&str, &str)> {
+    let j = sp(i);
+    let n = j
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(j.len());
+    let ends = j[n..].chars().next().is_none_or(|c| !lax_token_char(c));
+    // A letter first, and no `(`, which would make it a keyword.
+    (j.starts_with(|c: char| c.is_ascii_alphabetic()) && ends && peek_kw(j).is_none())
+        .then(|| (&j[n..], &j[..n]))
+}
+
 /// An IRI as written: either `<full>` or `prefix:local`.
 pub enum RawIri<'a> {
     Full(&'a str),
     Prefixed(&'a str, &'a str, &'a str),
 }
 
-pub fn raw_iri(i: &str) -> PResult<'_, RawIri<'_>> {
+pub fn raw_iri(i: &str, lax: bool) -> PResult<'_, RawIri<'_>> {
     let i = sp(i);
     if i.starts_with('<') {
-        full_iri(i).map(|(r, s)| (r, RawIri::Full(s)))
+        let full = if lax { any_full_iri } else { full_iri };
+        full(i).map(|(r, s)| (r, RawIri::Full(s)))
     } else {
-        pname(i)
+        let prefixed = if lax { lax_pname } else { pname };
+        prefixed(i)
             .map(|(r, (p, l, w))| (r, RawIri::Prefixed(p, l, w)))
             .map_err(|e| e.map(|e| relabel(e, i)))
     }
