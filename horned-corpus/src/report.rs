@@ -29,6 +29,9 @@ const TOP_N: usize = 20;
 /// outright by `run_bytes` or (under `--run-all`) actually attempted.
 pub fn report(records: &[Record], out_dir: &Path, known: &[KnownFailure]) -> anyhow::Result<()> {
     std::fs::create_dir_all(out_dir)?;
+    if type_comparisons(records).next().is_some() {
+        write_types_csv(records, &out_dir.join("types.csv"))?;
+    }
     if comparisons(records).next().is_some() {
         write_comparisons_csv(records, &out_dir.join("comparisons.csv"))?;
     }
@@ -363,6 +366,141 @@ fn comparisons(records: &[Record]) -> impl Iterator<Item = &Comparison> {
         Record::Comparison(c) => Some(c),
         _ => None,
     })
+}
+
+fn type_comparisons(records: &[Record]) -> impl Iterator<Item = &TypeComparison> {
+    records.iter().filter_map(|r| match r {
+        Record::TypeComparison(c) => Some(c),
+        _ => None,
+    })
+}
+
+fn unrealised(records: &[Record]) -> impl Iterator<Item = &Unrealised> {
+    records.iter().filter_map(|r| match r {
+        Record::Unrealised(u) => Some(u),
+        _ => None,
+    })
+}
+
+fn by_type_comparison(records: &[Record]) -> BTreeMap<(Reasoner, Reasoner), ComparisonStats> {
+    let mut out: BTreeMap<_, ComparisonStats> = BTreeMap::new();
+    for c in type_comparisons(records) {
+        let e = out.entry((c.reasoner, c.reference)).or_default();
+        e.compared += 1;
+        if c.disagrees() {
+            e.disagree += 1;
+        } else if c.differs() {
+            e.excused += 1;
+        } else {
+            e.identical += 1;
+        }
+    }
+    out
+}
+
+/// The individual types half of the comparison, and what gave none.
+fn render_types_md(records: &[Record], s: &mut String) {
+    let stats = by_type_comparison(records);
+    let mut failures: BTreeMap<(Reasoner, &str), Vec<&str>> = BTreeMap::new();
+    for u in unrealised(records) {
+        failures
+            .entry((u.reasoner, &u.reason))
+            .or_default()
+            .push(&u.ontology);
+    }
+    if stats.is_empty() && failures.is_empty() {
+        return;
+    }
+    s.push_str(
+        "### Individual types\n\nEvery named class but owl:Thing that each named \
+         individual is an instance of, against the same references. `types.csv` has \
+         every comparison.\n\n",
+    );
+    if !stats.is_empty() {
+        s.push_str(
+            "| Reasoner | Reference | Compared | Identical | Missing only (incomplete) | Disagree |\n\
+             |---|---|---|---|---|---|\n",
+        );
+        for ((r, reference), st) in stats {
+            s.push_str(&format!(
+                "| {} | {} | {} | {} | {} | {} |\n",
+                reasoner_name(r),
+                reasoner_name(reference),
+                st.compared,
+                st.identical,
+                st.excused,
+                st.disagree,
+            ));
+        }
+        s.push('\n');
+    }
+
+    let mut dis: Vec<&TypeComparison> = type_comparisons(records)
+        .filter(|c| c.disagrees())
+        .collect();
+    dis.sort_by_key(|c| std::cmp::Reverse(c.types.missing + c.types.extra));
+    if !dis.is_empty() {
+        s.push_str(&format!(
+            "{} disagreements, {} shown.\n\n\
+             | Ontology | Reasoner | Types -/+ | Example |\n|---|---|---|---|\n",
+            dis.len(),
+            dis.len().min(TOP_N),
+        ));
+        for c in dis.into_iter().take(TOP_N) {
+            s.push_str(&format!(
+                "| {} | {} | {}/{} | {} |\n",
+                c.ontology,
+                reasoner_name(c.reasoner),
+                c.types.missing,
+                c.types.extra,
+                c.types.sample.first().map_or("", String::as_str),
+            ));
+        }
+        s.push('\n');
+    }
+
+    if !failures.is_empty() {
+        s.push_str(
+            "Classified, but gave no types:\n\n\
+             | Reasoner | Cause | Ontologies | Example |\n|---|---|---|---|\n",
+        );
+        for ((r, reason), ontologies) in failures {
+            s.push_str(&format!(
+                "| {} | {} | {} | {} |\n",
+                reasoner_name(r),
+                reason.replace('|', "\\|"),
+                ontologies.len(),
+                ontologies[0],
+            ));
+        }
+        s.push('\n');
+    }
+}
+
+fn write_types_csv(records: &[Record], path: &Path) -> anyhow::Result<()> {
+    let mut w = csv::Writer::from_path(path)?;
+    w.write_record([
+        "ontology",
+        "reasoner",
+        "reference",
+        "disagrees",
+        "incomplete",
+        "type_missing",
+        "type_extra",
+    ])?;
+    for c in type_comparisons(records) {
+        w.write_record([
+            c.ontology.clone(),
+            reasoner_name(c.reasoner).into(),
+            reasoner_name(c.reference).into(),
+            c.disagrees().to_string(),
+            c.incomplete.to_string(),
+            c.types.missing.to_string(),
+            c.types.extra.to_string(),
+        ])?;
+    }
+    w.flush()?;
+    Ok(())
 }
 
 /// How one reasoner's answers came out against one reference's.
@@ -857,6 +995,18 @@ fn summarize(records: &[Record], known: &[KnownFailure]) -> serde_json::Value {
                 "disagree": st.disagree,
             }))
             .collect::<Vec<_>>(),
+        "type_comparisons": by_type_comparison(records)
+            .into_iter()
+            .map(|((r, reference), st)| serde_json::json!({
+                "reasoner": reasoner_name(r),
+                "reference": reasoner_name(reference),
+                "compared": st.compared,
+                "identical": st.identical,
+                "missing_only": st.excused,
+                "disagree": st.disagree,
+            }))
+            .collect::<Vec<_>>(),
+        "unrealised": unrealised(records).count(),
         "known_failures": known_list,
     })
 }
@@ -897,6 +1047,7 @@ fn render_reason_md(records: &[Record], s: &mut String) {
 
     render_completeness_md(records, s);
     render_comparison_md(records, s);
+    render_types_md(records, s);
     render_rewrite_md(records, s);
 
     // Failures cluster on a few causes (unresolvable imports, files the OWL

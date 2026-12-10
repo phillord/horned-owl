@@ -108,6 +108,12 @@ The reasoners are compared on consistency, the unsatisfiable classes and the dir
 ontology is in OWL 2 EL and uses no nominals (`ObjectHasValue`, `ObjectOneOf`). Otherwise ELK is
 incomplete, so only what it adds counts against it.
 
+Where an ontology has named individuals, their types are compared too: every named class but
+`owl:Thing` that each is an instance of, against the first of the same references that gave them.
+`structural` does not realise. A reasoner that classifies but then fails or runs out of time or
+memory keeps its classification, and is reported as giving no types. `--timeout`, and the time
+recorded, cover classifying and realising together.
+
 Four reasoners built in through `horned-reasoner` can be named too: `rustdl`, `whelk-rs`,
 `structural` and `pellet-rs`. `structural` reads only the stated hierarchies, so it is checked
 for what it adds. `pellet-rs` needs `cargo build -p horned-corpus --features pellet`; **pellet-rs is
@@ -205,6 +211,8 @@ template is included; the binary does **not** load `.env` automatically, so sour
   counts, per-category counts, timings.
 - `comparisons.csv` — reasoning runs only: one row per (ontology × compared reasoner), with the
   missing and extra counts.
+- `types.csv` — reasoning runs over ontologies with individuals: one row per (ontology × compared
+  reasoner), with the missing and extra counts.
 - `summary.json` — per-format-pair exact/ok rates, outcome tallies, per-format
   read-incompleteness rates, category totals, top ontologies by `unknown` count, and per-reasoner
   outcome counts and median time.

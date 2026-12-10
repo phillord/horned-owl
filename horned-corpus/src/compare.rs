@@ -1,7 +1,7 @@
-//! Comparing reasoners' answers: consistency, unsatisfiable classes and
-//! direct subsumptions.
+//! Comparing reasoners' answers: consistency, unsatisfiable classes, direct
+//! subsumptions and the types of individuals.
 
-use crate::model::{Comparison, Difference, Reasoner};
+use crate::model::{Comparison, Difference, Reasoner, TypeComparison};
 use std::collections::{BTreeMap, BTreeSet};
 
 const THING: &str = "http://www.w3.org/2002/07/owl#Thing";
@@ -21,6 +21,35 @@ pub struct Answer {
     pub subsumptions: BTreeSet<(String, String)>,
     /// Whether the reasoner is complete for this ontology.
     pub complete: bool,
+    /// `None` if the individuals were not realised: there are none, the
+    /// ontology is inconsistent, or the reasoner gave no types.
+    pub types: Option<Types>,
+}
+
+/// The types of the named individuals.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Types {
+    /// `(individual, class)` for every named class an individual is an
+    /// instance of, `owl:Thing` apart.
+    pub of: BTreeSet<(String, String)>,
+    /// Whether the reasoner is complete for them.
+    pub complete: bool,
+}
+
+impl Types {
+    pub fn new(complete: bool) -> Self {
+        Types {
+            of: BTreeSet::new(),
+            complete,
+        }
+    }
+
+    /// Record that `individual` is an instance of `class`.
+    pub fn instance(&mut self, individual: &str, class: &str) {
+        if class != THING {
+            self.of.insert((individual.into(), class.into()));
+        }
+    }
 }
 
 impl Answer {
@@ -30,6 +59,7 @@ impl Answer {
             unsatisfiable: BTreeSet::new(),
             subsumptions: BTreeSet::new(),
             complete,
+            types: None,
         }
     }
 
@@ -43,6 +73,9 @@ impl Answer {
         }
         for (sub, sup) in &self.subsumptions {
             hash.update(format!("sub\t{sub}\t{sup}\n"));
+        }
+        for (individual, class) in self.types.iter().flat_map(|t| &t.of) {
+            hash.update(format!("type\t{individual}\t{class}\n"));
         }
         short_hex(&hash.finalize())
     }
@@ -99,6 +132,39 @@ pub fn compare(ontology: &str, answers: &[(Reasoner, Answer)]) -> Vec<Comparison
                 c.subsumptions = subsumption_difference(expected, actual);
             }
             c
+        })
+        .collect()
+}
+
+/// Compare the types in every answer for one ontology with the reference's:
+/// the first of [`Reasoner::REFERENCES`] with complete types. Empty if there is
+/// none.
+pub fn compare_types(ontology: &str, answers: &[(Reasoner, Answer)]) -> Vec<TypeComparison> {
+    let Some((reference, expected)) = Reasoner::REFERENCES.iter().find_map(|r| {
+        answers
+            .iter()
+            .filter(|(a, _)| a == r)
+            .find_map(|(a, answer)| Some((*a, answer.types.as_ref().filter(|t| t.complete)?)))
+    }) else {
+        return Vec::new();
+    };
+
+    answers
+        .iter()
+        .filter(|(r, _)| *r != reference)
+        .filter_map(|(reasoner, answer)| {
+            let actual = answer.types.as_ref()?;
+            Some(TypeComparison {
+                ontology: ontology.into(),
+                reasoner: *reasoner,
+                reference,
+                incomplete: !actual.complete,
+                types: difference(
+                    expected.of.difference(&actual.of).collect(),
+                    actual.of.difference(&expected.of).collect(),
+                    |(individual, class)| format!("{individual} : {class}"),
+                ),
+            })
         })
         .collect()
 }
@@ -258,6 +324,62 @@ mod tests {
         assert!(!one(no(true), yes(false)).disagrees());
         assert!(one(yes(true), no(false)).disagrees());
         assert!(!one(no(true), no(true)).disagrees());
+    }
+
+    fn typed(complete: bool, of: &[(&str, &str)]) -> Answer {
+        let mut types = Types::new(complete);
+        for (individual, class) in of {
+            types.instance(individual, class);
+        }
+        let mut a = Answer::new(true, true);
+        a.types = Some(types);
+        a
+    }
+
+    #[test]
+    fn types_are_compared() {
+        let reference = typed(true, &[("i", "A"), ("i", "B"), ("i", THING)]);
+        let compare = |other| {
+            let v = compare_types(
+                "o",
+                &[(Reasoner::Elk, other), (Reasoner::HermiT, reference.clone())],
+            );
+            v.into_iter().next().unwrap()
+        };
+        assert!(!compare(typed(true, &[("i", "A"), ("i", "B")])).differs());
+        let c = compare(typed(true, &[("i", "A")]));
+        assert_eq!((c.types.missing, c.types.extra), (1, 0));
+        assert_eq!(c.types.sample, ["-i : B"]);
+        assert!(c.disagrees());
+        assert!(!compare(typed(false, &[("i", "A")])).disagrees());
+        assert!(compare(typed(false, &[("i", "C")])).disagrees());
+    }
+
+    #[test]
+    fn types_are_compared_only_where_there_are_some() {
+        let none = Answer::new(true, true);
+        let some = typed(true, &[("i", "A")]);
+        assert!(
+            compare_types(
+                "o",
+                &[(Reasoner::HermiT, some.clone()), (Reasoner::Elk, none.clone())]
+            )
+            .is_empty()
+        );
+        // The reference for types is the first that has them.
+        let v = compare_types(
+            "o",
+            &[(Reasoner::HermiT, none), (Reasoner::JFact, some.clone()), (Reasoner::Elk, some)],
+        );
+        assert_eq!(v.len(), 1);
+        assert_eq!(v[0].reference, Reasoner::JFact);
+    }
+
+    #[test]
+    fn types_change_the_checksum_only_when_there_are_some() {
+        let none = Answer::new(true, true);
+        assert_eq!(none.checksum(), typed(true, &[]).checksum());
+        assert_ne!(none.checksum(), typed(true, &[("i", "A")]).checksum());
     }
 
     #[test]

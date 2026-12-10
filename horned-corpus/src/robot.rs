@@ -10,7 +10,7 @@
 //! directly plus `ureq` transitively via horned-owl's `remote` feature;
 //! reusing `reqwest` avoids adding a third.
 
-use crate::compare::Answer;
+use crate::compare::{Answer, Types};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -136,6 +136,7 @@ impl Drop for Classifier {
 pub fn parse_classification(text: &str) -> Option<Result<Answer, String>> {
     let mut complete = false;
     let mut answer: Option<Answer> = None;
+    let mut types = Types::new(false);
     for line in text.lines() {
         let mut fields = line.split('\t');
         match (fields.next()?, fields.next()?) {
@@ -144,10 +145,29 @@ pub fn parse_classification(text: &str) -> Option<Result<Answer, String>> {
             ("consistent", v) => answer = Some(Answer::new(v == "true", complete)),
             ("unsat", class) => answer.as_mut()?.unsatisfiable(class),
             ("sub", sub) => answer.as_mut()?.subsumption(sub, fields.next()?),
+            ("type", individual) => types.instance(individual, fields.next()?),
+            ("realised", _) => {
+                types.complete = complete;
+                answer.as_mut()?.types = Some(std::mem::take(&mut types));
+            }
+            ("realising" | "unrealised", _) => (),
             _ => return None,
         }
     }
     answer.map(Ok)
+}
+
+/// Of the output of a run that did not finish, the part before it began to
+/// realise: a whole classification. `None` if it did not get that far.
+pub fn classification_before_realising(text: &str) -> Option<&str> {
+    text.find("\nrealising\t").map(|end| &text[..=end])
+}
+
+/// Why `Classify` gave no types, if it says.
+pub fn unrealised_message(text: &str) -> Option<String> {
+    text.lines()
+        .find_map(|l| l.strip_prefix("unrealised\t"))
+        .map(|message| message.chars().take(300).collect())
 }
 
 #[cfg(test)]
@@ -162,6 +182,26 @@ mod tests {
         assert!(a.complete && a.consistent);
         assert_eq!(a.unsatisfiable, ["U".to_string()].into());
         assert_eq!(a.subsumptions, [("A".to_string(), "B".to_string())].into());
+    }
+
+    #[test]
+    fn types_are_parsed_once_all_are_there() {
+        let classified = "complete\ttrue\nconsistent\ttrue\nsub\tA\tB\n";
+        let started = format!("{classified}realising\ttrue\ntype\ti\tA\n");
+        let parse = |text: &str| parse_classification(text).unwrap().unwrap();
+
+        let types = parse(&format!("{started}realised\ttrue\n")).types.unwrap();
+        assert!(types.complete);
+        assert_eq!(types.of, [("i".to_string(), "A".to_string())].into());
+
+        let failed = format!("{started}unrealised\tboom\n");
+        assert_eq!(parse(&failed).types, None);
+        assert_eq!(unrealised_message(&failed), Some("boom".into()));
+
+        // Killed part way through a line.
+        let killed = format!("{started}type\ti");
+        assert_eq!(classification_before_realising(&killed), Some(classified));
+        assert_eq!(classification_before_realising(classified), None);
     }
 
     #[test]

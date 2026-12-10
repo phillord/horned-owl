@@ -301,6 +301,40 @@ impl Comparison {
     }
 }
 
+/// One reasoner's types of the named individuals for one ontology against the
+/// reference reasoner's. A difference is an individual and a named class it is
+/// an instance of, `owl:Thing` apart.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct TypeComparison {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    pub reference: Reasoner,
+    /// The reasoner does not say its types are complete, so what it misses is
+    /// not a disagreement.
+    pub incomplete: bool,
+    pub types: Difference,
+}
+
+impl TypeComparison {
+    /// The types differ in a way the reasoner's completeness does not excuse.
+    pub fn disagrees(&self) -> bool {
+        self.types.extra > 0 || (!self.incomplete && self.differs())
+    }
+
+    /// The types are not identical.
+    pub fn differs(&self) -> bool {
+        self.types.missing + self.types.extra > 0
+    }
+}
+
+/// A reasoner classified an ontology with individuals, but gave no types.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Unrealised {
+    pub ontology: String,
+    pub reasoner: Reasoner,
+    pub reason: String,
+}
+
 /// What a W3C test case asks.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
@@ -411,6 +445,8 @@ pub enum Record {
     Profile(ProfileCheckResult),
     Reason(ReasonResult),
     Comparison(Comparison),
+    TypeComparison(TypeComparison),
+    Unrealised(Unrealised),
     Completeness(CompletenessResult),
     W3c(W3cResult),
     W3cSkip(W3cSkip),

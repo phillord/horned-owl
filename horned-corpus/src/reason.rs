@@ -7,13 +7,15 @@
 //! only fair compared between reasoners of one kind.
 
 use crate::builtin::BuiltIn;
-use crate::compare::{Answer, compare, short_hex};
+use crate::compare::{Answer, compare, compare_types, short_hex};
 use crate::model::{
     Completeness, CompletenessResult, Format, Measure, ReasonOutcome, ReasonResult, Reasoner,
-    Record, RewriteResult,
+    Record, RewriteResult, Unrealised,
 };
 use crate::ontology::{ReadOk, write_target};
-use crate::robot::{Classifier, parse_classification};
+use crate::robot::{
+    Classifier, classification_before_realising, parse_classification, unrealised_message,
+};
 use horned_owl::model::{RcAnnotatedComponent, RcStr};
 use horned_owl::ontology::component_mapped::ComponentMappedOntology;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -70,6 +72,8 @@ pub struct Run {
     pub answer: Option<Answer>,
     /// What a built-in reasoner says of its answer.
     pub completeness: Option<Completion>,
+    /// Why an answer lacks the types it should have.
+    pub unrealised: Option<String>,
 }
 
 /// A built-in reasoner's account of an answer.
@@ -223,10 +227,25 @@ impl Backend for Robot {
         let read = |p: &std::path::Path| {
             String::from_utf8_lossy(&std::fs::read(p).unwrap_or_default()).into_owned()
         };
-        let (outcome, error, answer) = if timed_out {
+        let text = read(&output);
+        let finished = !timed_out && status.success();
+        // A run that dies realising keeps its classification.
+        let salvaged = classification_before_realising(&text)
+            .filter(|_| !finished)
+            .and_then(parse_classification)
+            .and_then(Result::ok);
+        let mut unrealised = unrealised_message(&text);
+        let (outcome, error, answer) = if let Some(a) = salvaged {
+            unrealised = Some(if timed_out {
+                "timed out".into()
+            } else {
+                first_error_line(&read(&log)).unwrap_or_else(|| status.to_string())
+            });
+            (outcome_of(&a), None, Some(a))
+        } else if timed_out {
             (ReasonOutcome::Timeout, None, None)
         } else {
-            match parse_classification(&read(&output)) {
+            match parse_classification(&text) {
                 Some(Ok(a)) if status.success() => (outcome_of(&a), None, Some(a)),
                 Some(Err(e)) => (classify(&e), Some(e), None),
                 _ => {
@@ -244,6 +263,7 @@ impl Backend for Robot {
             error,
             answer,
             completeness: None,
+            unrealised,
         })
     }
 }
@@ -316,7 +336,8 @@ fn rewritten(
     })
 }
 
-/// How `after` differs from `before`, if it does.
+/// How `after` differs from `before`, if it does. Types are compared where
+/// both have them.
 fn difference(before: &Answer, after: &Answer) -> Option<String> {
     if before.consistent != after.consistent {
         return Some(format!(
@@ -332,16 +353,27 @@ fn difference(before: &Answer, after: &Answer) -> Option<String> {
         .subsumptions
         .symmetric_difference(&after.subsumptions)
         .count();
-    (unsatisfiable + subsumptions > 0).then(|| {
-        format!("{unsatisfiable} unsatisfiable classes and {subsumptions} subsumptions in one only")
+    let types = match (&before.types, &after.types) {
+        (Some(before), Some(after)) => before.of.symmetric_difference(&after.of).count(),
+        _ => 0,
+    };
+    (unsatisfiable + subsumptions + types > 0).then(|| {
+        let classes = format!(
+            "{unsatisfiable} unsatisfiable classes and {subsumptions} subsumptions in one only"
+        );
+        match types {
+            0 => classes,
+            _ => format!("{classes}, and {types} types"),
+        }
     })
 }
 
 /// Read one ontology, run every backend over it and compare their answers.
 ///
 /// Returns the usual `Record::Source`, one `Record::Reason` per backend (with
-/// a `Record::Completeness` for an answer of a built-in one), then the
-/// `Record::Comparison`s. Each built-in reasoner that answers is also asked
+/// a `Record::Completeness` for an answer of a built-in one, and a
+/// `Record::Unrealised` for one that lacks its types), then the
+/// `Record::Comparison`s and `Record::TypeComparison`s. Each built-in reasoner that answers is also asked
 /// about the ontology written in each of `rewrites`, for a `Record::Rewrite`.
 /// The source read is horned-owl's, purely to report
 /// what this crate makes of the file and to skip ontologies it cannot read at
@@ -405,6 +437,13 @@ pub fn reason_bytes(
                         reasons: c.reasons,
                     }));
                 }
+                if let Some(reason) = run.unrealised {
+                    recs.push(Record::Unrealised(Unrealised {
+                        ontology: ontology.into(),
+                        reasoner,
+                        reason,
+                    }));
+                }
                 answers.extend(run.answer.map(|a| (reasoner, a)));
             }
             Err(e) => eprintln!(
@@ -417,6 +456,11 @@ pub fn reason_bytes(
         compare(ontology, &answers)
             .into_iter()
             .map(Record::Comparison),
+    );
+    recs.extend(
+        compare_types(ontology, &answers)
+            .into_iter()
+            .map(Record::TypeComparison),
     );
     recs
 }

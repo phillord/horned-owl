@@ -103,3 +103,28 @@ fn rewritten_ontologies_are_reasoned_about_again() {
         .collect();
     assert_eq!(rewrites, expected);
 }
+
+#[test]
+fn individuals_do_not_unsettle_a_reasoner() {
+    let records = reason("SubClassOf(:A :B) ClassAssertion(:A :i)", &[]);
+    assert_eq!(outcomes(&records), both(ReasonOutcome::Ok));
+    assert!(!records.iter().any(|r| matches!(r, Record::Unrealised(_))));
+}
+
+#[cfg(feature = "pellet")]
+#[test]
+fn types_are_part_of_an_answer() {
+    let checksum = |ontology| {
+        reason(ontology, &[])
+            .into_iter()
+            .find_map(|r| match r {
+                Record::Measure(m) if m.reasoner == Reasoner::PelletRs => m.checksum,
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_ne!(
+        checksum("SubClassOf(:A :B) Declaration(NamedIndividual(:i))"),
+        checksum("SubClassOf(:A :B) ClassAssertion(:A :i)")
+    );
+}

@@ -5,7 +5,7 @@
 //! The worker is this program's `reason-worker` command. It reads the same
 //! imports closure ROBOT does and writes a [`Response`].
 
-use crate::compare::Answer;
+use crate::compare::{Answer, Types};
 use crate::model::{Completeness, ReasonOutcome, Reasoner};
 use crate::reason::{
     Backend, Completion, Input, Run, first_error_line, outcome_of, signalled, temp_dir,
@@ -14,7 +14,9 @@ use crate::reason::{
 use horned_owl::io::{InputFormat, ParserConfiguration, RDFParserConfiguration};
 use horned_owl::model::{Build, IRI, RcStr};
 use horned_owl::resolve::path_to_file_iri;
-use horned_reasoner::{Entailed, Failure, Hierarchy, Load, Options, Reason, read_closure};
+use horned_reasoner::{
+    Entailed, Failure, Hierarchy, Load, Options, Reason, Signature, Task, read_closure,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
@@ -33,6 +35,7 @@ pub enum Response {
         consistent: bool,
         unsatisfiable: Vec<String>,
         subsumptions: Vec<(String, String)>,
+        types: Realisation,
         cpu_ms: Option<u64>,
         peak_mb: Option<u64>,
     },
@@ -40,6 +43,21 @@ pub enum Response {
         outcome: ReasonOutcome,
         error: String,
     },
+}
+
+/// How far a worker got with the types of individuals.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+pub enum Realisation {
+    /// Not asked: there are no individuals, the ontology is inconsistent, or
+    /// the reasoner does not realise.
+    NotAsked,
+    /// Asked and not yet answered. What a worker that dies realising leaves.
+    Pending,
+    Done {
+        complete: bool,
+        types: Vec<(String, String)>,
+    },
+    Failed(String),
 }
 
 /// The name `horned-reasoner` knows a built-in reasoner by.
@@ -220,15 +238,16 @@ impl Backend for BuiltIn {
         let response = std::fs::read(&output)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Response>(&bytes).ok());
+        let finished = !exit.timed_out && exit.success();
         let mut run = Run {
             outcome: ReasonOutcome::Timeout,
             elapsed_ms: exit.elapsed_ms,
             error: None,
             answer: None,
             completeness: None,
+            unrealised: None,
         };
         match response {
-            _ if exit.timed_out => (),
             Some(Response::Answered {
                 version,
                 completeness,
@@ -236,15 +255,35 @@ impl Backend for BuiltIn {
                 consistent,
                 unsatisfiable,
                 subsumptions,
+                types,
                 cpu_ms,
                 peak_mb,
-            }) if exit.success() => {
+            }) if finished || types == Realisation::Pending => {
                 let mut answer = Answer::new(consistent, completeness == Completeness::Complete);
                 for class in &unsatisfiable {
                     answer.unsatisfiable(class);
                 }
                 for (sub, sup) in &subsumptions {
                     answer.subsumption(sub, sup);
+                }
+                match types {
+                    Realisation::NotAsked => (),
+                    Realisation::Pending => {
+                        run.unrealised = Some(if exit.timed_out {
+                            "timed out".into()
+                        } else {
+                            let (outcome, error) = exit.death();
+                            error.unwrap_or_else(|| format!("{outcome:?}"))
+                        });
+                    }
+                    Realisation::Done { complete, types } => {
+                        let mut of = Types::new(complete);
+                        for (individual, class) in &types {
+                            of.instance(individual, class);
+                        }
+                        answer.types = Some(of);
+                    }
+                    Realisation::Failed(error) => run.unrealised = Some(error),
                 }
                 run.outcome = outcome_of(&answer);
                 run.answer = Some(answer);
@@ -256,6 +295,7 @@ impl Backend for BuiltIn {
                     peak_mb,
                 });
             }
+            _ if exit.timed_out => (),
             Some(Response::Failed { outcome, error }) => {
                 run.outcome = outcome;
                 run.error = Some(error);
@@ -315,7 +355,17 @@ fn failed(failure: Failure) -> Response {
     }
 }
 
-fn respond(reasoner: Reasoner, input: &Path) -> anyhow::Result<Response> {
+/// Write `response` to `output`, whole or not at all.
+fn write(response: &Response, output: &Path) -> anyhow::Result<()> {
+    let partial = output.with_extension("part");
+    std::fs::write(&partial, serde_json::to_vec(response)?)?;
+    std::fs::rename(partial, output)?;
+    Ok(())
+}
+
+/// The response for `input`. Before it asks for types, what it has so far is
+/// written to `output`.
+fn respond(reasoner: Reasoner, input: &Path, output: &Path) -> anyhow::Result<Response> {
     let adapter = adapter(reasoner)?;
     let ontology = match read(input) {
         Ok(ontology) => ontology,
@@ -326,10 +376,13 @@ fn respond(reasoner: Reasoner, input: &Path) -> anyhow::Result<Response> {
             });
         }
     };
-    let reply = adapter
-        .load(ontology, &Options::default())
-        .and_then(|mut session| session.classify());
-    let reply = match reply {
+    let realise = adapter.info().tasks.contains(&Task::Realise)
+        && !Signature::of(&ontology).individuals.is_empty();
+    let mut session = match adapter.load(ontology, &Options::default()) {
+        Ok(session) => session,
+        Err(failure) => return Ok(failed(failure)),
+    };
+    let reply = match session.classify() {
         Ok(reply) => reply,
         Err(failure) => return Ok(failed(failure)),
     };
@@ -358,16 +411,36 @@ fn respond(reasoner: Reasoner, input: &Path) -> anyhow::Result<Response> {
             pairs(h),
         ),
     };
-    Ok(Response::Answered {
+    let response = |types| Response::Answered {
         version: adapter.info().version.to_string(),
         completeness,
-        reasons,
+        reasons: reasons.clone(),
         consistent,
-        unsatisfiable,
-        subsumptions,
+        unsatisfiable: unsatisfiable.clone(),
+        subsumptions: subsumptions.clone(),
+        types,
         cpu_ms: cpu_ms(),
         peak_mb: peak_mb(),
-    })
+    };
+    if !(realise && consistent) {
+        return Ok(response(Realisation::NotAsked));
+    }
+    write(&response(Realisation::Pending), output)?;
+    let types = match session.realise() {
+        Ok(reply) => match reply.value {
+            // Found inconsistent only here, so there is nothing to compare.
+            Entailed::Everything => Realisation::NotAsked,
+            Entailed::Only(types) => Realisation::Done {
+                complete: reply.completeness == horned_reasoner::Completeness::Complete,
+                types: types
+                    .iter()
+                    .flat_map(|(i, of)| of.iter().map(|c| (i.to_string(), c.to_string())))
+                    .collect(),
+            },
+        },
+        Err(failure) => Realisation::Failed(failure.to_string().chars().take(300).collect()),
+    };
+    Ok(response(types))
 }
 
 /// CPU time this process has used.
@@ -395,12 +468,10 @@ fn peak_mb() -> Option<u64> {
     Some(kib / 1024)
 }
 
-/// Classify `input` with a built-in reasoner, writing a [`Response`] to
-/// `output`.
+/// Classify `input` with a built-in reasoner, and realise any individuals,
+/// writing a [`Response`] to `output`.
 pub fn work(reasoner: Reasoner, input: &Path, output: &Path) -> anyhow::Result<()> {
-    let response = respond(reasoner, input)?;
-    std::fs::write(output, serde_json::to_vec(&response)?)?;
-    Ok(())
+    write(&respond(reasoner, input, output)?, output)
 }
 
 #[cfg(test)]

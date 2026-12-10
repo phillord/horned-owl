@@ -5,6 +5,7 @@ import java.util.Set;
 import org.semanticweb.elk.owlapi.ElkReasonerFactory;
 import org.semanticweb.owlapi.apibinding.OWLManager;
 import org.semanticweb.owlapi.model.OWLClass;
+import org.semanticweb.owlapi.model.OWLNamedIndividual;
 import org.semanticweb.owlapi.model.OWLObjectHasValue;
 import org.semanticweb.owlapi.model.OWLObjectOneOf;
 import org.semanticweb.owlapi.model.OWLOntology;
@@ -23,6 +24,11 @@ import org.semanticweb.owlapi.reasoner.OWLReasonerFactory;
  * separated lines: {@code complete true|false}, {@code consistent true|false},
  * then, if consistent, {@code unsat CLASS} and {@code sub SUB SUPER} for each
  * direct or equivalent superclass. A failure writes {@code error MESSAGE}.
+ *
+ * <p>If the ontology is consistent and has named individuals, there follow
+ * {@code realising true}, {@code type INDIVIDUAL CLASS} for each named class
+ * but owl:Thing that an individual is an instance of, and then
+ * {@code realised true}, or {@code unrealised MESSAGE} if that failed.
  */
 public class Classify {
     public static void main(String[] args) throws Exception {
@@ -98,6 +104,29 @@ public class Classify {
             for (OWLClass sup : r.getSuperClasses(sub, true).getFlattened()) {
                 out.print("sub\t" + sub.getIRI() + "\t" + sup.getIRI() + "\n");
             }
+        }
+        realise(o, r, out);
+    }
+
+    private static void realise(OWLOntology o, OWLReasoner r, PrintStream out) {
+        Set<OWLNamedIndividual> individuals = o.getIndividualsInSignature(Imports.INCLUDED);
+        if (individuals.isEmpty()) {
+            return;
+        }
+        // Flushed, so that the classification outlives a run killed from here on.
+        out.print("realising\ttrue\n");
+        out.flush();
+        try {
+            for (OWLNamedIndividual i : individuals) {
+                for (OWLClass type : r.getTypes(i, false).getFlattened()) {
+                    if (!type.isOWLThing()) {
+                        out.print("type\t" + i.getIRI() + "\t" + type.getIRI() + "\n");
+                    }
+                }
+            }
+            out.print("realised\ttrue\n");
+        } catch (Throwable e) {
+            out.print("unrealised\t" + String.valueOf(e).split("\\R", 2)[0] + "\n");
         }
     }
 }
