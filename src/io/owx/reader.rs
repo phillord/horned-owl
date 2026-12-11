@@ -1,4 +1,4 @@
-use curie::PrefixMapping;
+use curie::{Curie, ExpansionError, PrefixMapping};
 use quick_xml::escape::unescape;
 use quick_xml::name::ResolveResult;
 use quick_xml::name::ResolveResult::Bound;
@@ -360,12 +360,23 @@ fn parse_entity_declarations(doctype: &str) -> Vec<(String, String)> {
     found
 }
 
+/// Expand `val`, split at its first colon.
+///
+/// `PrefixMapping::expand_curie_string` slices at a character index, so
+/// panics or misreads when a non-ASCII character precedes the colon.
+fn expand_curie_string(mapping: &PrefixMapping, val: &str) -> Result<String, ExpansionError> {
+    match val.split_once(':') {
+        Some((prefix, reference)) => mapping.expand_curie(&Curie::new(Some(prefix), reference)),
+        None => mapping.expand_curie(&Curie::new(None, val)),
+    }
+}
+
 /// Expand a curie if there is an appropriate prefix
 fn expand_curie_maybe<'a, A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     r: &mut Read<A, R, B>,
     val: Cow<'a, str>,
 ) -> Cow<'a, str> {
-    match r.mapping.expand_curie_string(&val) {
+    match expand_curie_string(&r.mapping, &val) {
         // If we expand use this
         Ok(n) => Cow::Owned(n),
         // Else assume it's a complete URI
@@ -393,7 +404,7 @@ fn join_xml_base<A: ForIRI, R: BufRead, B: AsRef<Build<A>>>(
     val: &str,
 ) -> Option<String> {
     let base = r.xml_base.as_ref()?;
-    if has_scheme(val) || (val.contains(':') && r.mapping.expand_curie_string(val).is_ok()) {
+    if has_scheme(val) || (val.contains(':') && expand_curie_string(&r.mapping, val).is_ok()) {
         None
     } else {
         Some(format!("{base}{val}"))
@@ -3390,6 +3401,28 @@ pub mod test {
             super::read(&mut owx.as_bytes(), Default::default()).unwrap();
         let assertion = ont.i().annotation_assertion().next().unwrap();
         assert_eq!(assertion.subject.to_string(), "http://ontriscal#MyClass");
+    }
+
+    // `curie` 0.1 sliced the string at a character index, so a non-ASCII
+    // character before the colon expanded wrongly or panicked.
+    #[test]
+    fn non_ascii_prefix_is_expanded() {
+        let owx = r##"<?xml version="1.0"?>
+<Ontology xmlns="http://www.w3.org/2002/07/owl#"
+     ontologyIRI="http://example.org/o">
+    <Prefix name="é" IRI="http://example.org/e#"/>
+    <Declaration>
+        <Class abbreviatedIRI="é:Dog"/>
+    </Declaration>
+    <Declaration>
+        <Class IRI="é/a:b"/>
+    </Declaration>
+</Ontology>"##;
+        let (ont, _): (ComponentMappedOntology<RcStr, RcAnnotatedComponent>, _) =
+            super::read(&mut owx.as_bytes(), Default::default()).unwrap();
+        let mut found: Vec<String> = ont.i().declare_class().map(|d| d.0.0.to_string()).collect();
+        found.sort();
+        assert_eq!(found, vec!["http://example.org/e#Dog", "é/a:b"]);
     }
 
     // Regression test for #329: general entities declared in the internal
