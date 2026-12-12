@@ -409,8 +409,9 @@ pub struct IncompleteParse<A: ForIRI> {
     /// BNode seq are those triples that are part of a sequence.
     pub bnode_seq: Vec<Vec<Term<A>>>,
 
-    /// ClassExpression's that are otherwise unconnected to
-    /// other parts of the Ontology.
+    /// ClassExpression's that are otherwise unconnected to other parts of
+    /// the Ontology, and are mentioned by a triple that is left over. One
+    /// that nothing mentions adds no axiom, so is not reported.
     pub class_expression: Vec<ClassExpression<A>>,
 
     /// ObjectPropertyExpression' that are otherwise unconnected to
@@ -4239,9 +4240,11 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
             .chain(self.bnode.values().flat_map(|v| v.iter()))
             .flat_map(|t| [&t[0], &t[2]])
             .chain(self.bnode_seq.values().flatten());
+        let mut mentioned = HashSet::new();
         for term in leftover {
             if let Term::BNode(id) = term {
                 self.used_bnode.remove(id);
+                mentioned.insert(id.clone());
             }
         }
 
@@ -4249,10 +4252,12 @@ impl<A: ForIRI, AA: ForIndex<A>, O: RDFOntology<A, AA>, B: AsRef<Build<A>>>
         // once, e.g. a restriction shared by two rdf:List members -- see
         // #254) rather than removed, so they must be filtered out here
         // to still be excluded from the incomplete-parse report.
+        // A class expression that no leftover triple mentions adds no axiom,
+        // as in the OWL API and the OWL 2 mapping, so it is not reported.
         let class_expression: Vec<_> = self
             .class_expression
             .into_iter()
-            .filter(|(k, _)| !self.used_bnode.contains(k))
+            .filter(|(k, _)| !self.used_bnode.contains(k) && mentioned.contains(k))
             .map(|(_, v)| v)
             .collect();
         let object_property_expression: Vec<_> = self
@@ -4923,13 +4928,14 @@ mod test {
 
     #[test]
     fn orphan_entries_reported_as_incomplete() {
-        // #254's fix changed class_expression/object_property_expression/
-        // data_range lookups from consuming (.remove()) to non-destructive,
-        // tracked via `used_bnode` -- an entry in any of the three maps
-        // that is fully parseable but never referenced by anything else
-        // must still be reported as incomplete, not silently treated as
-        // "used" just because it was resolved. One orphan per map, so a
-        // regression in any single map's filtering shows up on its own.
+        // #254's fix changed object_property_expression/data_range lookups
+        // from consuming (.remove()) to non-destructive, tracked via
+        // `used_bnode` -- an entry in either map that is fully parseable but
+        // never referenced by anything else must still be reported as
+        // incomplete, not silently treated as "used" just because it was
+        // resolved. One orphan per map, so a regression in either map's
+        // filtering shows up on its own. An orphan class expression adds no
+        // axiom, so is not reported (W3C WebOnt-I5.26-001).
         let xml = r#"<?xml version="1.0"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
          xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
@@ -4966,9 +4972,31 @@ mod test {
             read(&mut xml.as_bytes(), Default::default()).unwrap();
 
         assert!(!incomplete.is_complete());
-        assert_eq!(incomplete.class_expression.len(), 1);
+        assert!(incomplete.class_expression.is_empty());
         assert_eq!(incomplete.object_property_expression.len(), 1);
         assert_eq!(incomplete.data_range.len(), 1);
+    }
+
+    // W3C WebOnt-I5.5-005 (conclusion): a class expression nothing refers to
+    // adds no axiom, and is not an incomplete parse.
+    #[test]
+    fn unreferenced_class_expression_is_complete() {
+        let xml = r#"<rdf:RDF
+    xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+    xmlns:owl="http://www.w3.org/2002/07/owl#"
+    xml:base="http://example.com/c" >
+   <owl:Class>
+     <owl:unionOf>
+       <rdf:List>
+         <rdf:first><owl:Class rdf:about="http://example.com/p#a"/></rdf:first>
+         <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+       </rdf:List>
+     </owl:unionOf>
+   </owl:Class>
+</rdf:RDF>"#;
+        let (_ont, incomplete): (ConcreteRDFOntology<RcStr, Rc<AnnotatedComponent<RcStr>>>, _) =
+            read(&mut xml.as_bytes(), Default::default()).unwrap();
+        assert!(incomplete.is_complete());
     }
 
     #[test]
