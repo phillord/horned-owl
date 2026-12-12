@@ -3,7 +3,9 @@ pub mod ox;
 use indexmap::IndexMap;
 use quick_xml::{
     Writer,
-    events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event},
+    escape::escape,
+    events::{BytesDecl, BytesEnd, BytesStart, BytesText, Event, attributes::Attribute},
+    name::QName,
 };
 
 use oxrdf::{LiteralRef, NamedOrBlankNodeRef, TermRef, TripleRef};
@@ -48,6 +50,22 @@ pub fn is_name_char(c: char) -> bool {
     // NameStartChar | "-" | "." | [0-9] | #xB7 | [#x0300-#x036F] | [#x203F-#x2040]
     is_name_start_char(c)
         || matches!(c,  '-' | '.' | '0'..='9' | '\u{B7}' | '\u{0300}'..='\u{036F}' | '\u{203F}'..='\u{2040}')
+}
+
+/// Add an attribute whose value is a literal.
+///
+/// An XML parser turns a raw newline, carriage return or tab in an attribute
+/// into a space, which `quick_xml` does not prevent, so they are written as
+/// character references.
+fn push_literal_attribute(open: &mut BytesStart, name: &str, value: &str) {
+    let escaped = escape(value)
+        .replace('\n', "&#10;")
+        .replace('\r', "&#13;")
+        .replace('\t', "&#9;");
+    open.push_attribute(Attribute {
+        key: QName(name.as_bytes()),
+        value: escaped.into_bytes().into(),
+    });
 }
 
 fn map_err(error: quick_xml::Error) -> io::Error {
@@ -1062,10 +1080,11 @@ where
                         if let Some(iri_ns_prefix) = self.abbreviating_prefix(iri_protocol_and_host)
                             && folded_predicates.insert(&literal_t.predicate)
                         {
-                            description_open.push_attribute((
-                                &format!("{}:{}", iri_ns_prefix, iri_qname)[..],
+                            push_literal_attribute(
+                                &mut description_open,
+                                &format!("{}:{}", iri_ns_prefix, iri_qname),
                                 value.as_ref(),
-                            ));
+                            );
                             triples_rendered.push(literal_t);
                         }
                     }
@@ -2373,5 +2392,26 @@ _:c <http://example.org/stuff/1.0/knows> _:c ."###,
             reparsed.err()
         );
         assert_eq!(reparsed.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn whitespace_in_a_folded_literal_survives_a_reread() {
+        // An XML parser normalises a raw newline in an attribute to a space.
+        let xml = from_nt_prefix(
+            "<http://www.example.com/iri> <http://www.w3.org/2002/07/owl#versionInfo> \"a\\nb\\r\\tc&\" .\n",
+            indexmap![
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#" => "rdf",
+                "http://www.w3.org/2002/07/owl#" => "owl"
+            ],
+        )
+        .unwrap();
+
+        assert!(xml.contains("a&#10;b&#13;&#9;c&amp;"), "{xml}");
+        let reparsed: Vec<_> = RdfParser::from_format(oxrdfio::RdfFormat::RdfXml)
+            .for_reader(xml.as_bytes())
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(reparsed.len(), 1);
+        assert_eq!(reparsed[0].object.to_string(), "\"a\\nb\\r\\tc&\"");
     }
 }
