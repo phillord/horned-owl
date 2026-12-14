@@ -1,3 +1,36 @@
+Version 7.1.0
+=============
+
+Lax mode reads much more of what the OWL API accepts, and reasoning over
+the stated hierarchies arrives in a new crate, `horned-structural`.
+
+Features:
+- `horned-structural`, a new crate, gives the class and property
+  hierarchies that an ontology states.
+- `lax` mode, previously ignored by the Functional and Manchester Syntax
+  readers, now takes many of the forms that the OWL API does.
+- Lax RDF/XML, Turtle and OWL/XML reading accepts more, including empty
+  keys and reifications with no base triple.
+- The RDF reader reads more forms in both modes, including annotated keys
+  and disjoint unions, and the OWL 1 forms for data ranges.
+- Add `is_absolute_iri` and `IRI::is_absolute`.
+
+Changes:
+- The RDF reader no longer reports an unreferenced class expression as
+  incomplete.
+- Strict RDF writing drops a `HasKey` with no properties, which is invalid.
+
+Fixes:
+- The RDF/XML writer no longer hangs on a cycle of blank nodes.
+- Literals containing newlines, carriage returns or tabs survive RDF/XML.
+- The writers no longer panic on an empty key or list, and the Functional
+  and Manchester Syntax writers keep the annotations of `HasKey`.
+- The OWL/XML reader no longer panics on a non-ASCII prefix.
+
+Contributors:
+- Phillip Lord
+
+
 Version 7.0.0
 =============
 

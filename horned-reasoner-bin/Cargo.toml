@@ -12,8 +12,8 @@ publish = false
 
 [dependencies]
 clap = "3.2.2"
-horned-bin = { path = "../horned-bin", version = "7.0.0" }
-horned-owl = { path = "../", version = "7.0.0" }
+horned-bin = { path = "../horned-bin", version = "7.1.0" }
+horned-owl = { path = "../", version = "7.1.0" }
 horned-reasoner = { path = "../horned-reasoner" }
 
 [features]

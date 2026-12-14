@@ -21,7 +21,7 @@ py-compat = []
 
 [dependencies]
 # Public API only. `remote` (HTTP import resolver) is not needed.
-horned-owl = { path = "../", version = "7.0.0", default-features = false }
+horned-owl = { path = "../", version = "7.1.0", default-features = false }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

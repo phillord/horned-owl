@@ -1,6 +1,6 @@
 [package]
 name = "horned-pretty-rdf"
-version = "2.0.3"
+version = "2.0.4"
 authors = ["Phillip Lord"]
 readme = "README.md"
 repository = "https://github.com/phillord/horned-owl"

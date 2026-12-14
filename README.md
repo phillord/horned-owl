@@ -51,7 +51,7 @@ line to your Cargo.toml file:
 ```toml
 [dependencies]
 ...
-horned-owl = "7.0.0"
+horned-owl = "7.1.0"
 ```
 
 Each syntax has a `reader` and a `writer` module under `horned_owl::io`. For
