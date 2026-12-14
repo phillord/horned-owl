@@ -7,10 +7,12 @@
 # Releases horned-owl, horned-bin, horned-macro and horned-profile, which
 # share a version.  horned-pest, horned-oml, horned-structural,
 # horned-pretty-rdf and horned-catalog have their own versions, and are named
-# too, so that their changes go out in the same run, in dependency order.
+# too if they have changed since their last release, so that their changes go
+# out in the same run, in dependency order.  smart-release aborts if it is
+# given the name of an unchanged one.
 # horned-reasoner and horned-reasoner-bin are not released: they have git
 # dependencies.  Releasing one of the last two on its own would also bump and publish the crates that depend on
-# it.  Check in the dry run that a crate with no changes is left out.
+# it.
 #
 # Run from a worktree:
 #
@@ -45,6 +47,14 @@ EXECUTE=()
 [[ "${1:-}" == "--execute" ]] && EXECUTE=(--execute)
 [[ ${#EXECUTE[@]} -eq 0 ]] && echo "*** DRY RUN -- add --execute when happy ***"
 
+CRATES=(horned-owl horned-bin horned-macro horned-profile)
+for crate in horned-pest horned-oml horned-structural horned-pretty-rdf horned-catalog; do
+    last=$(git tag --list "$crate-v*" --sort=-v:refname | head -n 1)
+    if [[ -z $last ]] || ! git diff --quiet "$last" HEAD -- "$crate"; then
+        CRATES+=("$crate")
+    fi
+done
+
 # --auto-publish-of-stable-crates is what makes this cascade: all four are
 # >=1.0, and without it smart-release declines to publish them as dependents
 # ("Ignored stable crate ... despite being eligible") and releases only the
@@ -55,8 +65,7 @@ cargo smart-release \
     --update-crates-index --no-changelog --verbose \
     --auto-publish-of-stable-crates \
     "${EXECUTE[@]}" \
-    horned-owl horned-pest horned-oml horned-bin horned-macro horned-profile \
-    horned-structural horned-pretty-rdf horned-catalog
+    "${CRATES[@]}"
 
 # Afterwards: check crates.io really has them (`cargo search horned-owl` --
 # the exit code is not proof, 2.0.0 sat unpublished for a week), fast-forward
