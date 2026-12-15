@@ -1193,7 +1193,9 @@ where
                 };
                 self.write_start(Event::Start(property_open))
                     .map_err(map_err)?;
-                self.write_event(Event::Text(BytesText::new(content.as_ref())))
+                // A raw carriage return in element text is read back as a newline.
+                let text = escape(content.as_ref()).replace('\r', "&#13;");
+                self.write_event(Event::Text(BytesText::from_escaped(text)))
                     .map_err(map_err)?;
             }
         };
@@ -2413,5 +2415,25 @@ _:c <http://example.org/stuff/1.0/knows> _:c ."###,
             .collect();
         assert_eq!(reparsed.len(), 1);
         assert_eq!(reparsed[0].object.to_string(), "\"a\\nb\\r\\tc&\"");
+    }
+
+    #[test]
+    fn carriage_return_in_literal_element_text_survives_a_reread() {
+        // Two literals on one subject: the second is not folded into an attribute.
+        let xml = from_nt_prefix(
+            "<http://www.example.com/iri> <http://www.example.com/p> \"a\\r\\nb&\" .\n",
+            indexmap![
+                "http://www.w3.org/1999/02/22-rdf-syntax-ns#" => "rdf"
+            ],
+        )
+        .unwrap();
+
+        assert!(xml.contains("a&#13;\nb&amp;"), "{xml}");
+        let reparsed: Vec<_> = RdfParser::from_format(oxrdfio::RdfFormat::RdfXml)
+            .for_reader(xml.as_bytes())
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(reparsed.len(), 1);
+        assert_eq!(reparsed[0].object.to_string(), "\"a\\r\\nb&\"");
     }
 }
