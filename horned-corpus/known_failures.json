@@ -10,22 +10,6 @@
     "reason": "Same cause as CRENO -- see that entry."
   },
   {
-    "ontology": "HO",
-    "target_format": "rdf_xml",
-    "reason": "Same cause as CRENO -- see that entry."
-  },
-  {
-    "ontology": "VEO",
-    "target_format": "rdf_xml",
-    "reason": "Same cause as CRENO -- see that entry (also hits GO_0007610, the same external entity)."
-  },
-  {
-    "ontology": "AIDENTIFYAGE",
-    "source_format": "owl_xml",
-    "target_format": "rdf_xml",
-    "reason": "Cross-import punning case (#237), deferred pending #281/#282."
-  },
-  {
     "ontology": "MS",
     "target_format": "omn",
     "reason": "The source types ms#has_value_type as both an ObjectProperty and a DatatypeProperty, which OWL 2 DL forbids. The source read uses it as an object property in 1366 restrictions; the reread resolves the pun as DataProperty, so they change kind. Illegal input, so no fix is planned."
@@ -101,11 +85,6 @@
     "reason": "Same cause as ONTOMA to OFN -- see that entry."
   },
   {
-    "ontology": "EMO",
-    "target_format": "rdf_xml",
-    "reason": "Same cause as CRENO -- see that entry. The source uses the relative IRI `/EMO_00008` as a class with no Declaration, and reads it under the owl namespace."
-  },
-  {
     "ontology": "ACVD_ONTOLOGY",
     "source_format": "owl_xml",
     "target_format": "obo_nom_stream",
@@ -562,18 +541,6 @@
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
   {
-    "ontology": "DDSS",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "DDSS",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
     "ontology": "DERMLEX",
     "source_format": "rdf_xml",
     "target_format": "obo_nom_stream",
@@ -970,18 +937,6 @@
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
   {
-    "ontology": "GEXO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "GEXO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
     "ontology": "GLYCO",
     "source_format": "rdf_xml",
     "target_format": "obo_nom_stream",
@@ -1002,30 +957,6 @@
   {
     "ontology": "GMO",
     "source_format": "turtle",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "GO",
-    "source_format": "obo",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "GO",
-    "source_format": "obo",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "GO-EXT",
-    "source_format": "obo",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "GO-EXT",
-    "source_format": "obo",
     "target_format": "obo_stream_write",
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
@@ -1158,18 +1089,6 @@
   {
     "ontology": "HOOM_V3",
     "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "HP",
-    "source_format": "obo",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "HP",
-    "source_format": "obo",
     "target_format": "obo_stream_write",
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
@@ -1414,18 +1333,6 @@
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
   {
-    "ontology": "LSFO",
-    "source_format": "obo",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "LSFO",
-    "source_format": "obo",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
     "ontology": "MAXO",
     "source_format": "rdf_xml",
     "target_format": "obo_nom_stream",
@@ -1518,18 +1425,6 @@
   {
     "ontology": "MHCRO",
     "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "MI",
-    "source_format": "obo",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "MI",
-    "source_format": "obo",
     "target_format": "obo_stream_write",
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
@@ -1877,18 +1772,6 @@
   },
   {
     "ontology": "OCCO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "OCHV",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "OCHV",
     "source_format": "rdf_xml",
     "target_format": "obo_stream_write",
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
@@ -2386,30 +2269,6 @@
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
   },
   {
-    "ontology": "RETO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "RETO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "REXO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "REXO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
     "ontology": "ROLEO",
     "source_format": "rdf_xml",
     "target_format": "obo_nom_stream",
@@ -2741,18 +2600,6 @@
   },
   {
     "ontology": "XPO",
-    "source_format": "rdf_xml",
-    "target_format": "obo_stream_write",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "XREF-FUNDER-REG",
-    "source_format": "rdf_xml",
-    "target_format": "obo_nom_stream",
-    "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
-  },
-  {
-    "ontology": "XREF-FUNDER-REG",
     "source_format": "rdf_xml",
     "target_format": "obo_stream_write",
     "reason": "The streaming OBO writer cannot emit an owl-axioms: header line after its first 10,000-component chunk. This ontology has more than 10,000 components, and components with no OBO form (assertions, GCIs, disjointness, unmapped annotations) arrive after that chunk. OBO puts owl-axioms: in the header before any stanza, so this is a limit of the format, not a bug; write_stream documents it."
